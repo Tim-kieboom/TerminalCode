@@ -1,11 +1,9 @@
 use std::fs;
 use std::path::Path;
 
-use trcode_plugin_api::{Abi, AbiError, RunPattern};
+use trcode_plugin_api::{Abi, AbiError, Capability, RunPattern};
 
 use crate::plugins::manifest::{Host, Installed, MANIFEST_FILE, ManifestError, read, scan};
-
-use super::*;
 
 const HOST: Host<'static> = Host {
     abi: Abi::new(1, 2),
@@ -432,4 +430,180 @@ fn a_language_that_cannot_work_is_refused_with_why() {
         read_text(&LANGUAGE.replace("\"viewer.wasm\"", "\"../x.wasm\"")),
         Err(ManifestError::BadModulePath("../x.wasm".to_owned()))
     );
+}
+
+// --- a debugger (plugin API 1.16) ---
+
+const SUM: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// A manifest of a debugger, with `debugger` after the `[debugger]` header.
+fn debugger_text(debugger: &str) -> String {
+    manifest_text(&format!(
+        "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"go\"]\ncommand = [\"dlv\", \"dap\"]\nlaunch_keys = [\"mode\", \"program\"]\n{debugger}"
+    ))
+}
+
+fn bad_debugger(debugger: &str) -> String {
+    match read_text(&debugger_text(debugger)).unwrap_err() {
+        ManifestError::BadDebugger(reason) => reason,
+        other => panic!("{other}"),
+    }
+}
+
+#[test]
+fn a_debugger_is_read_and_asks_for_its_capability() {
+    let found = read_text(&debugger_text("")).unwrap();
+    assert_eq!(found.capabilities, [Capability::DebugAdapter]);
+    let debugger = found.manifest.debugger.unwrap();
+    assert_eq!(debugger.command, ["dlv", "dap"]);
+}
+
+#[test]
+fn a_debugger_with_requirements_and_assets_is_good() {
+    let text = debugger_text(&format!(
+        "[[debugger.requires]]\ncommand = \"go\"\nargs = [\"version\"]\nexpect = \">=1.21\"\nmessage = \"Go\"\n\
+         [[debugger.asset]]\nplatform = \"linux-x86_64\"\nfile = \"dlv-linux\"\nsha256 = \"{SUM}\"\n\
+         [[debugger.asset]]\nplatform = \"macos-aarch64\"\nfile = \"dlv-mac\"\nsha256 = \"{SUM}\"\n"
+    ));
+    let debugger = read_text(&text).unwrap().manifest.debugger.unwrap();
+    assert_eq!(debugger.requires.len(), 1);
+    assert_eq!(debugger.assets.len(), 2);
+}
+
+#[test]
+fn a_debugger_section_without_the_capability_is_refused() {
+    let text = manifest_text(
+        "[debugger]\nextensions = [\"go\"]\ncommand = [\"dlv\"]\nlaunch_keys = [\"program\"]\n",
+    );
+    assert_eq!(
+        read_text(&text).unwrap_err(),
+        ManifestError::DebuggerWithoutCapability
+    );
+}
+
+#[test]
+fn the_capability_without_a_debugger_section_is_refused() {
+    let text = manifest_text("capabilities = [\"debug.adapter\"]\n");
+    assert_eq!(
+        read_text(&text).unwrap_err(),
+        ManifestError::DebuggerWithoutDescription
+    );
+}
+
+#[test]
+fn a_debugger_needs_a_module() {
+    let text = "id = \"viewer\"\nversion = \"0.1.0\"\nabi = \"1.2\"\ncapabilities = [\"debug.adapter\"]\n\
+                [language]\nname = \"X\"\ngrammar = \"x.wasm\"\nextensions = [\"x\"]\nhighlights = \"(a) @b\"\n\
+                [debugger]\nextensions = [\"x\"]\ncommand = [\"d\"]\nlaunch_keys = [\"program\"]\n";
+    assert_eq!(
+        read_text(text).unwrap_err(),
+        ManifestError::DebuggerWithoutModule
+    );
+}
+
+#[test]
+fn a_debugger_that_names_no_file_has_nothing_to_debug() {
+    let text = manifest_text(
+        "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = []\ncommand = [\"dlv\"]\nlaunch_keys = [\"program\"]\n",
+    );
+    match read_text(&text).unwrap_err() {
+        ManifestError::BadDebugger(reason) => assert!(reason.contains("no extensions")),
+        other => panic!("{other}"),
+    }
+}
+
+#[test]
+fn the_adapter_is_a_name_and_never_a_path() {
+    for program in ["/bin/sh", "../dlv", "bin/dlv", "C:\\\\dlv", ".hidden", ""] {
+        let text = manifest_text(&format!(
+            "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"go\"]\ncommand = [{program:?}]\nlaunch_keys = [\"program\"]\n"
+        ));
+        assert!(
+            matches!(read_text(&text), Err(ManifestError::BadDebugger(_))),
+            "{program}"
+        );
+    }
+    let text = manifest_text(
+        "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"go\"]\ncommand = []\nlaunch_keys = [\"program\"]\n",
+    );
+    assert!(bad_empty(&text).contains("`command` is empty"));
+}
+
+fn bad_empty(text: &str) -> String {
+    match read_text(text).unwrap_err() {
+        ManifestError::BadDebugger(reason) => reason,
+        other => panic!("{other}"),
+    }
+}
+
+#[test]
+fn a_debugger_that_keeps_no_launch_key_could_give_no_settings() {
+    let text = manifest_text(
+        "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"go\"]\ncommand = [\"dlv\"]\nlaunch_keys = []\n",
+    );
+    assert!(bad_empty(&text).contains("`launch_keys` is empty"));
+}
+
+#[test]
+fn a_launch_key_is_a_plain_name_once() {
+    for key in ["a.b", "a b", "", "$x"] {
+        let text = manifest_text(&format!(
+            "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"go\"]\ncommand = [\"dlv\"]\nlaunch_keys = [{key:?}]\n"
+        ));
+        assert!(
+            matches!(read_text(&text), Err(ManifestError::BadDebugger(_))),
+            "{key}"
+        );
+    }
+    let text = manifest_text(
+        "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"go\"]\ncommand = [\"dlv\"]\nlaunch_keys = [\"program\", \"program\"]\n",
+    );
+    assert!(bad_empty(&text).contains("twice"));
+}
+
+#[test]
+fn a_requirement_is_a_program_name_and_a_version_that_reads() {
+    let reason = bad_debugger("[[debugger.requires]]\ncommand = \"/usr/bin/python3\"\n");
+    assert!(reason.contains("not a program name"), "{reason}");
+    for expect in ["3.8", "<3", ">=", ">=a.b", ">=1.2.3.4", ""] {
+        let reason = bad_debugger(&format!(
+            "[[debugger.requires]]\ncommand = \"python3\"\nexpect = {expect:?}\n"
+        ));
+        assert!(
+            reason.contains("is not a version to expect"),
+            "{expect}: {reason}"
+        );
+    }
+    assert!(
+        read_text(&debugger_text(
+            "[[debugger.requires]]\ncommand = \"python3\"\n"
+        ))
+        .is_ok()
+    );
+}
+
+#[test]
+fn the_version_to_expect_is_read_with_the_parts_that_are_left_out_as_zero() {
+    use crate::plugins::manifest::expected_version;
+    assert_eq!(expected_version(">=3.8"), Ok([3, 8, 0]));
+    assert_eq!(expected_version(">= 1.21.4"), Ok([1, 21, 4]));
+    assert_eq!(expected_version(">=2"), Ok([2, 0, 0]));
+}
+
+#[test]
+fn an_asset_has_a_known_platform_a_plain_file_and_a_real_hash_and_is_there_once() {
+    let asset = |platform: &str, file: &str, sum: &str| {
+        format!("[[debugger.asset]]\nplatform = {platform:?}\nfile = {file:?}\nsha256 = {sum:?}\n")
+    };
+    assert!(bad_debugger(&asset("linux", "dlv", SUM)).contains("not a platform"));
+    assert!(bad_debugger(&asset("beos-x86_64", "dlv", SUM)).contains("not a platform"));
+    assert!(bad_debugger(&asset("linux-x86_64", "../dlv", SUM)).contains("not a file"));
+    assert!(bad_debugger(&asset("linux-x86_64", "dlv", "abc")).contains("64 digits"));
+    assert!(bad_debugger(&asset("linux-x86_64", "dlv", &SUM.to_uppercase())).contains("64 digits"));
+    let twice = format!(
+        "{}{}",
+        asset("linux-x86_64", "a", SUM),
+        asset("linux-x86_64", "b", SUM)
+    );
+    assert!(bad_debugger(&twice).contains("two assets"));
 }

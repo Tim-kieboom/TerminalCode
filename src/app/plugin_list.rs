@@ -782,6 +782,7 @@ impl App {
                 let what = match stage {
                     Stage::Manifest => "downloading the manifest",
                     Stage::Module => "downloading the module",
+                    Stage::Adapter => "downloading the debugger",
                     Stage::Checking => "checking the module",
                     Stage::Installing => "installing",
                 };

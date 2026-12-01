@@ -694,6 +694,11 @@ pub enum Capability {
     /// trusts. Plugin API 1.11.
     #[serde(rename = "debug.start")]
     DebugStart,
+    /// Be the debugger of the languages its manifest's `[debugger]` names: the editor starts
+    /// the adapter it describes, with the launch settings the plugin gives, in a folder the
+    /// user trusts. Plugin API 1.16.
+    #[serde(rename = "debug.adapter")]
+    DebugAdapter,
     /// A capability a later version of the plugin API has.
     #[serde(other)]
     Unknown,
@@ -701,7 +706,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability this version has.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::GitRead,
         Self::GitWrite,
         Self::EditorOpen,
@@ -711,6 +716,7 @@ impl Capability {
         Self::PluginServe,
         Self::ProcessRun,
         Self::DebugStart,
+        Self::DebugAdapter,
     ];
 
     /// The name a manifest writes it by.
@@ -725,6 +731,7 @@ impl Capability {
             Self::PluginServe => "plugin.serve",
             Self::ProcessRun => "process.run",
             Self::DebugStart => "debug.start",
+            Self::DebugAdapter => "debug.adapter",
             Self::Unknown => "unknown",
         }
     }

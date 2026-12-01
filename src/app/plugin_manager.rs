@@ -97,6 +97,9 @@ pub(super) fn describe(capability: Capability, file_types: &[String], run: &[Str
         Capability::DebugStart => {
             "start programs under the debugger, in a project folder you trust (this runs code of the project)"
         }
+        Capability::DebugAdapter => {
+            "be the debugger of some files: the program it names starts under the debugger, with settings the plugin gives, in a project folder you trust (this runs code of the project)"
+        }
         Capability::PluginCall => "ask other plugins to do things, and hear their answers",
         Capability::PluginServe => {
             "be asked by other plugins to do things, with everything this plugin is allowed to do"
@@ -135,7 +138,9 @@ pub(super) fn covers(record: &PluginRecord, installed: &Installed) -> bool {
         .run
         .iter()
         .all(|pattern| record.run.iter().any(|shown| shown == pattern.as_str()));
-    capabilities && file_types && thread && run
+    // An adapter the user was not shown is a new program to start.
+    let adapter = shown_adapter(installed) == record.adapter;
+    capabilities && file_types && thread && run && adapter
 }
 
 /// What a plugin asks that is not a capability, for the question: a thread of its own.
@@ -153,6 +158,31 @@ pub(super) fn extra_asks(installed: &Installed) -> Vec<String> {
             language.name
         ));
     }
+    if let Some(debugger) = &installed.manifest.debugger {
+        let files: Vec<String> = debugger
+            .extensions
+            .iter()
+            .map(|extension| format!(".{extension}"))
+            .collect();
+        let origin = match debugger.assets.is_empty() {
+            true => "a program already on your machine".to_owned(),
+            false => format!(
+                "a program the installer downloads, checked against a hash its manifest gives (for {})",
+                debugger
+                    .assets
+                    .iter()
+                    .map(|asset| asset.platform.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
+        asks.push(format!(
+            "debug files ending in {} by starting `{}`, {origin}, and may keep only these launch settings: {}",
+            files.join(", "),
+            shown_adapter(installed),
+            debugger.launch_keys.join(", ")
+        ));
+    }
     if installed.manifest.thread == Thread::Own {
         asks.push(
             "run on a thread of its own, and use a lot of processor time when it has a lot to do"
@@ -160,6 +190,17 @@ pub(super) fn extra_asks(installed: &Installed) -> Vec<String> {
         );
     }
     asks
+}
+
+/// The adapter of `installed` as the user is shown it: its command, or nothing for a plugin with
+/// no debugger.
+pub(super) fn shown_adapter(installed: &Installed) -> String {
+    installed
+        .manifest
+        .debugger
+        .as_ref()
+        .map(|debugger| debugger.command.join(" "))
+        .unwrap_or_default()
 }
 
 /// The commands of `installed` as the user is shown them, as the manifest writes them.
@@ -374,6 +415,7 @@ impl App {
                 file_types: shown_file_types(&installed),
                 own_thread: installed.manifest.thread == Thread::Own,
                 run: shown_run(&installed),
+                adapter: shown_adapter(&installed),
                 place: self.saved_plugin(id).and_then(|record| record.place),
             },
         );
@@ -428,6 +470,7 @@ impl App {
                     id,
                     PluginRecord {
                         run: Vec::new(),
+                        adapter: String::new(),
                         enabled: true,
                         ..record
                     },

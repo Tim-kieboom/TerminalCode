@@ -14,7 +14,9 @@
 //! [`Thread`] in the manifest, which is refused when unknown (see its doc).
 
 pub use abi::{Abi, AbiError};
-pub use manifest::{LanguageDecl, Manifest, Thread};
+pub use manifest::{
+    AdapterAsset, DebuggerDecl, LanguageDecl, Manifest, Requirement, Thread, platform,
+};
 pub use message::{
     ActionDecl, Capability, FromPlugin, GitEntry, GitKind, GitSection, GitSummary, MessageError,
     Refusal, RunStream, ToPlugin, WireButton, WireLine, WireMenuItem, WireSpan, WireView,

@@ -40,6 +40,31 @@
 //! """
 //! ```
 //!
+//! A plugin may be the debugger of a language (plugin API 1.16): it asks for `debug.adapter`,
+//! has a module (which says how to start a program), and describes the debug adapter the editor
+//! starts. The adapter is a program already on the machine (`lldb-dap`), or one the installer
+//! downloads from the release, checked against a hash written here:
+//!
+//! ```toml
+//! capabilities = ["debug.adapter"]
+//!
+//! [debugger]
+//! extensions = ["go"]              # the files it debugs
+//! command = ["dlv", "dap"]         # the adapter; a program name, not a path
+//! launch_keys = ["mode", "program", "args", "cwd", "env"]   # the only keys of `launch` kept
+//!
+//! [[debugger.requires]]            # what the machine must have (optional, any number)
+//! command = "go"
+//! args = ["version"]
+//! expect = ">=1.21"                # the version the command prints; left out: it only must run
+//! message = "Go 1.21 or later is needed to build the program"
+//!
+//! [[debugger.asset]]               # the program, one per platform (optional)
+//! platform = "linux-x86_64"
+//! file = "dlv-linux-x86_64"        # in the release, next to this manifest
+//! sha256 = "…"
+//! ```
+//!
 //! This is only the shape of the file; reading it and judging it (does the
 //! editor have that version of the API, is the id good) is the editor's.
 
@@ -117,9 +142,92 @@ pub struct Manifest {
     /// depends on it, so it needs no new version of the API: an older editor ignores it.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The debug adapter it is the debugger with, for the languages it names. Plugin API 1.16.
+    #[serde(default)]
+    pub debugger: Option<DebuggerDecl>,
     /// The actions it has, for the palette and for keys.
     #[serde(default, rename = "action")]
     pub actions: Vec<ActionDecl>,
+}
+
+/// A debug adapter a plugin describes. The plugin never speaks the protocol to it (a plugin
+/// cannot write to the standard input of a process): the editor starts the program, keeps the
+/// session, the breakpoints and the Debug pane, and the plugin gives the launch settings.
+/// Plugin API 1.16.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DebuggerDecl {
+    /// The files it debugs, as extensions without the dot.
+    pub extensions: Vec<String>,
+    /// The adapter as a command: the program, then its arguments. The program is a name with no
+    /// path. When the plugin has [`assets`](Self::assets) it is the one the installer put in the
+    /// plugin's folder; without them it is looked up in the `PATH`.
+    pub command: Vec<String>,
+    /// The keys of the `launch` settings the plugin gives that the editor keeps; it drops every
+    /// other one. The settings of an adapter can run programs (`buildFlags`, `preRunCommands`),
+    /// so what a plugin that may not run a command can make the adapter do is only what is
+    /// listed here.
+    pub launch_keys: Vec<String>,
+    /// What the machine must have, checked before a session starts.
+    #[serde(default, rename = "requires")]
+    pub requires: Vec<Requirement>,
+    /// The program for each platform; none when it is expected on the machine already.
+    #[serde(default, rename = "asset")]
+    pub assets: Vec<AdapterAsset>,
+}
+
+/// A program the machine must have for a debug adapter to work (a runtime such as `python3`),
+/// which the editor runs before a session to see that it is there and recent enough.
+/// Plugin API 1.16.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Requirement {
+    /// The program, a name with no path.
+    pub command: String,
+    /// The arguments that make it print its version (`["--version"]`).
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// The version it must print, as `>=major.minor` (or with a patch). Left out, the command
+    /// only has to run and succeed.
+    #[serde(default)]
+    pub expect: Option<String>,
+    /// What to tell the user when it is missing or too old, in the plugin's words.
+    #[serde(default)]
+    pub message: String,
+}
+
+/// The adapter program for one platform: a file of the release, that the installer fetches
+/// next to the manifest, checks against `sha256` and puts in the plugin's folder.
+/// Plugin API 1.16.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AdapterAsset {
+    /// The system and the processor, as `linux-x86_64` (see [`platform`]).
+    pub platform: String,
+    /// The file in the release, a name with no path.
+    pub file: String,
+    /// The SHA-256 of the file, in lower case hex.
+    pub sha256: String,
+}
+
+/// The names of platforms an [`AdapterAsset`] is for.
+pub mod platform {
+    /// The systems, as `std::env::consts::OS` writes them.
+    pub const SYSTEMS: [&str; 3] = ["linux", "macos", "windows"];
+    /// The processors, as `std::env::consts::ARCH` writes them.
+    pub const PROCESSORS: [&str; 2] = ["x86_64", "aarch64"];
+
+    /// The platform this program runs on, as `linux-x86_64`.
+    pub fn current() -> String {
+        format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+    }
+
+    /// Whether `name` is a platform a manifest may name: a known system, `-`, a known processor.
+    pub fn is_known(name: &str) -> bool {
+        name.split_once('-').is_some_and(|(system, processor)| {
+            SYSTEMS.contains(&system) && PROCESSORS.contains(&processor)
+        })
+    }
 }
 
 /// A language a plugin adds: files with its extensions are highlighted by its tree-sitter
