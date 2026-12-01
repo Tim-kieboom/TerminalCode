@@ -20,7 +20,7 @@ pub(crate) use runtime::{BuildCommand, Notice, Runtime, WriteOp};
 pub(crate) mod bundled;
 mod calls;
 pub(crate) mod debugger;
-mod exec;
+pub(crate) mod exec;
 #[cfg(test)]
 pub(crate) mod fixtures;
 mod git_view;

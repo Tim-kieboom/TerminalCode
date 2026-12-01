@@ -96,7 +96,23 @@ fn rig_with_cargo(
         )
         .unwrap();
         fs::write(folder.join("plugin.wasm"), &plugin.module).unwrap();
-        saved.set_plugin(plugin.id, record(&["sh -c *"]));
+        // What the user was shown and said yes to: the commands the manifest lists.
+        let listed: Vec<String> = plugin
+            .manifest
+            .parse::<toml::Table>()
+            .ok()
+            .and_then(|table| table.get("run")?.as_array().cloned())
+            .map(|commands| {
+                commands
+                    .iter()
+                    .filter_map(|command| command.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        saved.set_plugin(
+            plugin.id,
+            record(&listed.iter().map(String::as_str).collect::<Vec<_>>()),
+        );
     }
     let mut state = AppState::default();
     state.open_project(&root).unwrap();
@@ -649,4 +665,23 @@ fn the_file_in_front_chooses_its_debugger_and_the_run_configuration_goes_only_to
         rig.app.debugger_for_start_for_test(),
         Ok(Some(("rusty".into(), true)))
     );
+}
+
+#[test]
+fn a_build_that_cannot_be_started_ends_the_session_saying_so() {
+    let manifest = MANIFEST.replace("run = [\"sh -c *\"]", "run = [\"trcode-no-such-builder\"]");
+    let build =
+        r#"{"type":"debug_build","request":1,"build":{"program":"trcode-no-such-builder"}}"#;
+    let started = Arc::new(AtomicUsize::new(0));
+    let mut rig = one(build, SETTINGS, &manifest, counted(&started, |_| {}));
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the message", |rig| {
+        rig.said_has("the build could not be started")
+    });
+    assert_eq!(started_count(&started), 0);
+    rig.wait_for("the tab to say so", |rig| {
+        rig.tab_text().contains("[the build could not be started")
+    });
 }

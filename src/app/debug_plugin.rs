@@ -12,11 +12,8 @@
 //!
 //! The plugin keeps nothing between the steps: what it needs it hands over as `state`.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -30,10 +27,11 @@ use crate::dap::Client;
 use crate::event::Event;
 use crate::launch::{ConfigId, RunConfig, What};
 use crate::plugin_api::{
-    Capability, DebugConfig, DebugTarget, Requirement, ToPlugin, Transport, system,
+    Capability, DebugConfig, DebugTarget, Requirement, RunStream, ToPlugin, Transport, system,
 };
 use crate::plugins::BuildCommand;
 use crate::plugins::debugger::Settings;
+use crate::plugins::exec::{self, Control, Sink, Spec};
 use crate::plugins::install::{ADAPTER_DIR, marker};
 use crate::plugins::manifest::Installed;
 use crate::plugins::requires;
@@ -44,8 +42,6 @@ type Debugger = (Box<str>, Option<RunConfig>);
 
 /// How long the plugin has to answer one of the two calls.
 const PATIENCE: Duration = Duration::from_secs(30);
-/// How often a build is looked at to see whether it ended or was stopped.
-const BUILD_POLL: Duration = Duration::from_millis(20);
 
 /// How the build a debugger asked for ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,7 +82,8 @@ pub(super) struct Starting {
     /// The run configuration as the plugin is told of it, when the session is for one.
     described: Option<DebugConfig>,
     feeder: Option<Feeder>,
-    cancel: Arc<AtomicBool>,
+    /// Stops the build that runs, and kills what it started.
+    control: Arc<Control>,
 }
 
 impl App {
@@ -240,7 +237,7 @@ impl App {
             config: None,
             described,
             feeder: None,
-            cancel: Arc::new(AtomicBool::new(false)),
+            control: Arc::new(Control::default()),
         });
         self.state
             .notify(format!("{plugin}: starting the debugger"));
@@ -346,13 +343,25 @@ impl App {
             return;
         };
         let request = starting.request;
-        let cancel = Arc::clone(&starting.cancel);
-        let shown = shown(&build);
-        feeder.text(format!("[{shown}]\n").as_bytes());
-        thread::spawn(move || {
-            let outcome = run_step(&build, &feeder, &cancel);
-            let _ = events.blocking_send(Event::DebuggerBuilt { request, outcome });
+        let control = Arc::clone(&starting.control);
+        feeder.text(format!("[{}]\n", shown(&build)).as_bytes());
+        let spec = Spec {
+            program: build.program,
+            args: build.args,
+            cwd: build.cwd,
+        };
+        let sink = Arc::new(TabSink {
+            feeder,
+            events: events.clone(),
+            request,
         });
+        // The runner of the commands of plugins: no shell, both streams in order, and everything
+        // the build started is killed when it is stopped (a shell that is killed alone leaves its
+        // children holding the pipes).
+        if let Err(error) = exec::start(spec, sink, control) {
+            let outcome = StepOutcome::NotStarted(error.to_string());
+            let _ = events.blocking_send(Event::DebuggerBuilt { request, outcome });
+        }
     }
 
     /// The build is over: the plugin is asked for the settings, or the session ends there.
@@ -455,7 +464,7 @@ impl App {
         let Some(starting) = self.debug.starting.take() else {
             return false;
         };
-        starting.cancel.store(true, Ordering::SeqCst);
+        starting.control.cancel();
         if let Some(feeder) = &starting.feeder {
             feeder.text(b"\n[stopped]\n");
             feeder.finish(1);
@@ -507,7 +516,7 @@ impl App {
         let Some(starting) = self.debug.starting.take() else {
             return;
         };
-        starting.cancel.store(true, Ordering::SeqCst);
+        starting.control.cancel();
         if let Some(feeder) = &starting.feeder {
             feeder.text(format!("\n[{why}]\n").as_bytes());
             feeder.finish(1);
@@ -663,65 +672,34 @@ fn shown(build: &BuildCommand) -> String {
     text
 }
 
-/// Runs the build, writing what it says (both streams) to the tab, and tells how it ended. It
-/// is killed when `cancel` is set.
-fn run_step(build: &BuildCommand, feeder: &Feeder, cancel: &AtomicBool) -> StepOutcome {
-    let started = Command::new(&build.program)
-        .args(&build.args)
-        .current_dir(&build.cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match started {
-        Ok(child) => child,
-        Err(error) => return StepOutcome::NotStarted(error.to_string()),
-    };
-    let readers: Vec<_> = [
-        child
-            .stdout
-            .take()
-            .map(|pipe| pipe_to(pipe, feeder.clone())),
-        child
-            .stderr
-            .take()
-            .map(|pipe| pipe_to(pipe, feeder.clone())),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    let status = loop {
-        if cancel.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => thread::sleep(BUILD_POLL),
-            Err(_) => break None,
-        }
-    };
-    for reader in readers {
-        let _ = reader.join();
+/// Where what a build says goes: to the tab, and its end to the app.
+struct TabSink {
+    feeder: Feeder,
+    events: tokio::sync::mpsc::Sender<Event>,
+    request: u64,
+}
+
+impl Sink for TabSink {
+    fn output(&self, _stream: RunStream, text: String) {
+        self.feeder.text(text.as_bytes());
     }
-    match status {
-        None => StepOutcome::Cancelled,
-        Some(status) if status.success() => StepOutcome::Done,
-        Some(status) => StepOutcome::Failed(status.code()),
+
+    fn done(&self, code: Option<i32>, cancelled: bool, _truncated: bool) {
+        let outcome = outcome_of(code, cancelled);
+        let _ = self.events.blocking_send(Event::DebuggerBuilt {
+            request: self.request,
+            outcome,
+        });
     }
 }
 
-fn pipe_to(mut pipe: impl Read + Send + 'static, feeder: Feeder) -> thread::JoinHandle<()> {
-    thread::spawn(move || {
-        let mut buffer = [0u8; 8192];
-        while let Ok(read) = pipe.read(&mut buffer) {
-            if read == 0 {
-                break;
-            }
-            feeder.text(&buffer[..read]);
-        }
-    })
+/// How a build ended, from what the runner says.
+fn outcome_of(code: Option<i32>, cancelled: bool) -> StepOutcome {
+    match (cancelled, code) {
+        (true, _) => StepOutcome::Cancelled,
+        (false, Some(0)) => StepOutcome::Done,
+        (false, code) => StepOutcome::Failed(code),
+    }
 }
 
 #[cfg(test)]

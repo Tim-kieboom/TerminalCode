@@ -1,14 +1,16 @@
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
 use super::{
-    StepOutcome, adapter_command, adapter_command_on, default_adapter, override_adapter, run_step,
+    StepOutcome, TabSink, adapter_command, adapter_command_on, default_adapter, outcome_of,
+    override_adapter,
 };
+use crate::event::Event;
 use crate::plugins::BuildCommand;
+use crate::plugins::exec::{self, Control, Spec};
 use crate::plugins::index::Entry;
 use crate::plugins::install::{ADAPTER_DIR, MARKER_FILE, Marker, hex};
 use crate::plugins::manifest::{Host, Installed, read};
@@ -155,15 +157,53 @@ fn screen(session: &Session) -> String {
     session.with_screen(|screen| screen.contents())
 }
 
+/// Runs the build as the editor does (the runner of the commands of plugins, writing to a tab), and
+/// says how it ended; `stop_after` stops it that long after it started.
+fn run(
+    build: &BuildCommand,
+    session: &Session,
+    feeder: crate::pty::Feeder,
+    stop_after: Option<Duration>,
+) -> StepOutcome {
+    let _ = session;
+    let (events, mut received) = tokio::sync::mpsc::channel(8);
+    let control = std::sync::Arc::new(Control::default());
+    let spec = Spec {
+        program: build.program.clone(),
+        args: build.args.clone(),
+        cwd: build.cwd.clone(),
+    };
+    let sink = std::sync::Arc::new(TabSink {
+        feeder,
+        events,
+        request: 7,
+    });
+    if let Err(error) = exec::start(spec, sink, std::sync::Arc::clone(&control)) {
+        return StepOutcome::NotStarted(error.to_string());
+    }
+    if let Some(after) = stop_after {
+        std::thread::sleep(after);
+        control.cancel();
+    }
+    match received.blocking_recv() {
+        Some(Event::DebuggerBuilt {
+            request: 7,
+            outcome,
+        }) => outcome,
+        other => panic!("the build did not end as expected: {other:?}"),
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn both_streams_of_a_build_go_to_the_tab_and_a_good_end_is_done() {
     let (session, feeder) = session();
 
-    let outcome = run_step(
+    let outcome = run(
         &shell("echo to the output; echo to the errors >&2"),
-        &feeder,
-        &AtomicBool::new(false),
+        &session,
+        feeder,
+        None,
     );
 
     assert_eq!(outcome, StepOutcome::Done);
@@ -175,46 +215,45 @@ fn both_streams_of_a_build_go_to_the_tab_and_a_good_end_is_done() {
 #[cfg(unix)]
 #[test]
 fn a_build_that_ends_badly_says_with_which_code() {
-    let (_session, feeder) = session();
+    let (session, feeder) = session();
 
-    let outcome = run_step(&shell("exit 2"), &feeder, &AtomicBool::new(false));
-
-    assert_eq!(outcome, StepOutcome::Failed(Some(2)));
+    assert_eq!(
+        run(&shell("exit 2"), &session, feeder, None),
+        StepOutcome::Failed(Some(2))
+    );
 }
 
 #[test]
-fn a_build_that_cannot_be_started_says_why() {
-    let (_session, feeder) = session();
-    let build = BuildCommand {
-        program: "trcode-no-such-builder".to_owned(),
-        args: Vec::new(),
-        cwd: std::env::current_dir().unwrap(),
-    };
-
-    let outcome = run_step(&build, &feeder, &AtomicBool::new(false));
-
-    assert!(matches!(outcome, StepOutcome::NotStarted(_)), "{outcome:?}");
+fn how_a_build_ended_is_read_from_the_runner() {
+    assert_eq!(outcome_of(Some(0), false), StepOutcome::Done);
+    assert_eq!(outcome_of(Some(101), false), StepOutcome::Failed(Some(101)));
+    assert_eq!(outcome_of(None, false), StepOutcome::Failed(None));
+    // A stop is never a failure, whatever code the killed process left.
+    assert_eq!(outcome_of(None, true), StepOutcome::Cancelled);
+    assert_eq!(outcome_of(Some(1), true), StepOutcome::Cancelled);
 }
 
 #[cfg(unix)]
 #[test]
-fn a_build_that_is_stopped_is_killed_and_does_not_end_the_session_as_a_failure() {
-    let (_session, feeder) = session();
-    let cancel = AtomicBool::new(false);
+fn a_build_that_is_stopped_is_killed_with_what_it_started_and_is_not_a_failure() {
+    let (session, feeder) = session();
     let started = Instant::now();
 
-    let outcome = std::thread::scope(|scope| {
-        let stopper = scope.spawn(|| {
-            std::thread::sleep(Duration::from_millis(200));
-            cancel.store(true, Ordering::SeqCst);
-        });
-        let outcome = run_step(&shell("sleep 30"), &feeder, &cancel);
-        stopper.join().unwrap();
-        outcome
-    });
+    // The shell runs `sleep` as a child and waits: killing the shell alone would leave `sleep`
+    // holding the pipes for thirty seconds.
+    let outcome = run(
+        &shell("sleep 30; echo done"),
+        &session,
+        feeder,
+        Some(Duration::from_millis(200)),
+    );
 
     assert_eq!(outcome, StepOutcome::Cancelled);
-    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 // --- TRCODE_DEBUG_ADAPTER ---

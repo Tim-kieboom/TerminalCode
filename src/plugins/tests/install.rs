@@ -687,7 +687,14 @@ fn a_program_that_is_not_the_one_the_manifest_names_writes_nothing() {
 fn a_platform_the_debugger_has_no_program_for_is_refused_before_a_program_is_fetched() {
     let module = b"m";
     let here = crate::plugin_api::platform::current();
-    let text = debugger_manifest("1.0.0", b"x").replace(&here, "windows-x86_64");
+    // The program is for two platforms, neither of them this one, whichever this is.
+    let (first, second) = match here.starts_with("linux") {
+        true => ("macos-x86_64", "windows-aarch64"),
+        false => ("linux-x86_64", "linux-aarch64"),
+    };
+    let text = debugger_manifest("1.0.0", b"x")
+        .replace(&here, first)
+        .replace("windows-aarch64", second);
     let mut routes = debugger_routes("1.0.0", module, b"x", b"x");
     routes.insert("/manifest.toml", Reply::Body(text.into_bytes()));
     let address = serve(routes);
@@ -704,16 +711,13 @@ fn a_platform_the_debugger_has_no_program_for_is_refused_before_a_program_is_fet
     )
     .unwrap_err();
 
-    // A machine that really is windows-x86_64 finds its program, so there is no refusal there.
-    if here != "windows-x86_64" {
-        assert!(
-            matches!(&error, InstallError::NoAdapterForPlatform { available, .. }
-                if available.contains("windows-x86_64") && available.contains("windows-aarch64")),
-            "{error}"
-        );
-        assert_eq!(seen, [Stage::Manifest]);
-        assert_eq!(names(dir.path()), Vec::<String>::new());
-    }
+    assert!(
+        matches!(&error, InstallError::NoAdapterForPlatform { available, .. }
+            if available.contains(first) && available.contains(second)),
+        "{error}"
+    );
+    assert_eq!(seen, [Stage::Manifest]);
+    assert_eq!(names(dir.path()), Vec::<String>::new());
 }
 
 #[test]
