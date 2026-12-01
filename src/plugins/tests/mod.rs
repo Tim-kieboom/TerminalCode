@@ -1,4 +1,5 @@
 pub mod calls;
+pub mod debugger;
 pub mod exec;
 pub mod index;
 pub mod install;

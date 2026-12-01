@@ -52,23 +52,7 @@ impl Runs {
         args: Vec<String>,
         cwd: &str,
     ) -> Result<Spec, Refusal> {
-        let patterns = self.allowed.get(plugin).map_or(&[][..], Vec::as_slice);
-        if !allows(patterns, &program, &args) {
-            return Err(Refusal::NotAllowed {
-                detail: format!(
-                    "no `run` entry of its manifest allows `{}`",
-                    show(&program, &args)
-                ),
-            });
-        }
-        if !self.trusted {
-            return Err(Refusal::Untrusted);
-        }
-        let Some(root) = &self.root else {
-            return Err(Refusal::Failed {
-                detail: "there is no project folder".to_owned(),
-            });
-        };
+        let root = self.permitted(plugin, &program, &args)?;
         let opened = self.open.get(plugin);
         if opened.is_some_and(|runs| runs.contains_key(&request)) {
             return Err(Refusal::BadArgument {
@@ -78,6 +62,41 @@ impl Runs {
         if opened.is_some_and(|runs| runs.len() >= MAX_OPEN_RUNS) {
             return Err(Refusal::Busy);
         }
+        let cwd = folder_in(root, cwd).map_err(|detail| Refusal::BadArgument { detail })?;
+        Ok(Spec { program, args, cwd })
+    }
+
+    /// Whether the command `program` and `args` is one the plugin's manifest allows and the open
+    /// folder is trusted; the project folder when it is.
+    fn permitted(&self, plugin: &str, program: &str, args: &[String]) -> Result<&PathBuf, Refusal> {
+        let patterns = self.allowed.get(plugin).map_or(&[][..], Vec::as_slice);
+        if !allows(patterns, program, args) {
+            return Err(Refusal::NotAllowed {
+                detail: format!(
+                    "no `run` entry of its manifest allows `{}`",
+                    show(program, args)
+                ),
+            });
+        }
+        if !self.trusted {
+            return Err(Refusal::Untrusted);
+        }
+        self.root.as_ref().ok_or_else(|| Refusal::Failed {
+            detail: "there is no project folder".to_owned(),
+        })
+    }
+
+    /// Whether the plugin may have the editor run this command as the build of a debug session
+    /// (the same as for a command it runs itself, but it is not started here): the command,
+    /// and the folder it runs in whole.
+    pub(super) fn check_build(
+        &self,
+        plugin: &str,
+        program: String,
+        args: Vec<String>,
+        cwd: &str,
+    ) -> Result<Spec, Refusal> {
+        let root = self.permitted(plugin, &program, &args)?;
         let cwd = folder_in(root, cwd).map_err(|detail| Refusal::BadArgument { detail })?;
         Ok(Spec { program, args, cwd })
     }

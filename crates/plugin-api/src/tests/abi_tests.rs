@@ -1,7 +1,7 @@
 use crate::{Abi, AbiError};
 
 #[test]
-fn the_version_of_these_messages_is_1_15() {
+fn the_version_of_these_messages_is_1_16() {
     assert_eq!(Abi::CURRENT, Abi::new(1, 16));
     assert_eq!(Abi::CURRENT.to_string(), "1.16");
 }

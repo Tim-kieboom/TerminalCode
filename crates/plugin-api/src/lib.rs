@@ -18,8 +18,9 @@ pub use manifest::{
     AdapterAsset, DebuggerDecl, LanguageDecl, Manifest, Requirement, Thread, platform,
 };
 pub use message::{
-    ActionDecl, Capability, FromPlugin, GitEntry, GitKind, GitSection, GitSummary, MessageError,
-    Refusal, RunStream, ToPlugin, WireButton, WireLine, WireMenuItem, WireSpan, WireView,
+    ActionDecl, Capability, DebugBuildStep, FromPlugin, GitEntry, GitKind, GitSection, GitSummary,
+    MessageError, Refusal, RunStream, ToPlugin, WireButton, WireLine, WireMenuItem, WireSpan,
+    WireView,
 };
 pub use plugin::Plugin;
 pub use run::{PatternError, RunPattern, allows, parse_all};

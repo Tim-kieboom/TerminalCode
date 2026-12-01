@@ -18,6 +18,7 @@ pub(crate) use runtime::fuel_for;
 pub(crate) use runtime::{Notice, Runtime, WriteOp};
 
 mod calls;
+mod debugger;
 mod exec;
 #[cfg(test)]
 pub(crate) mod fixtures;

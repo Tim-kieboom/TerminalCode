@@ -299,6 +299,9 @@ impl App {
                 installed.manifest.thread,
                 installed.run.clone(),
             );
+            if let Some(debugger) = &installed.manifest.debugger {
+                runtime.set_debugger(id, debugger.launch_keys.clone());
+            }
         }
         self.plugins.manager.running.insert(id.into());
         self.plugins.manager.stopped.remove(id);
