@@ -11,6 +11,7 @@ mod connection;
 mod error;
 mod framing;
 mod message;
+mod stderr;
 mod types;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -21,6 +22,7 @@ pub use connection::{Connection, Incoming, PendingReply};
 pub use error::DapError;
 pub use framing::{FrameError, MAX_BODY, read_message, write_message};
 pub use message::{Message, MessageError, Rejection};
+pub use stderr::{MAX_LINE, MAX_LINES, StderrTail};
 pub use types::*;
 
 #[cfg(test)]

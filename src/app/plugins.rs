@@ -105,13 +105,21 @@ impl App {
                 cwd,
             } => self.plugin_debug(&plugin, request, (program, args, env), cwd),
             Notice::DebugFailed {
-                plugin, message, ..
-            } => self
-                .state
-                .notify_error(format!("debugger {plugin}: {message}")),
-            // The two calls that start a session (what to build, then the settings) are
-            // answered here and acted on in step 3 of "Debuggers from plugins" (docs/todo.md).
-            Notice::DebugBuild { .. } | Notice::DebugSettings { .. } => {}
+                plugin,
+                request,
+                message,
+            } => self.plugin_debug_failed_to_start(&plugin, request, &message),
+            Notice::DebugBuild {
+                plugin,
+                request,
+                build,
+                state,
+            } => self.plugin_debug_built(&plugin, request, build, state),
+            Notice::DebugSettings {
+                plugin,
+                request,
+                settings,
+            } => self.plugin_debug_settings(&plugin, request, settings),
             Notice::GitWrite {
                 plugin,
                 request,

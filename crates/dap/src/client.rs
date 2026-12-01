@@ -26,6 +26,7 @@ use serde_json::Value;
 use crate::DapError;
 use crate::connection::{Connection, Incoming, PendingReply};
 use crate::message::Rejection;
+use crate::stderr::StderrTail;
 use crate::types::*;
 
 /// Something the adapter did that is for the editor.
@@ -47,6 +48,8 @@ pub struct Client {
     connection: Connection,
     incoming: Receiver<Incoming>,
     process: Option<Child>,
+    /// What the adapter said on its standard error; only for one that [`Client::spawn`] started.
+    stderr: Option<StderrTail>,
 }
 
 impl Client {
@@ -62,13 +65,15 @@ impl Client {
             connection,
             incoming,
             process: None,
+            stderr: None,
         }
     }
 
     /// Starts the adapter `program` with `args` and talks to it over its standard input and
-    /// output. What it writes to its standard error is dropped, unless `TRCODE_DEBUG_LOG` names a
-    /// file: then that file gets everything sent and received (`>>` and `<<`) and the adapter's
-    /// standard error, to find out why an adapter does not do what it should.
+    /// output. The last lines it writes to its standard error are kept ([`Client::stderr_tail`]),
+    /// and when `TRCODE_DEBUG_LOG` names a file that file gets everything sent and received (`>>`
+    /// and `<<`) and all of the adapter's standard error, to find out why an adapter does not do
+    /// what it should.
     pub fn spawn(
         program: &str,
         args: &[String],
@@ -85,10 +90,6 @@ impl Client {
                 .open(path)
                 .ok()
         });
-        let stderr = log
-            .as_ref()
-            .and_then(|file| file.try_clone().ok())
-            .map_or_else(Stdio::null, Stdio::from);
         // An adapter found by name tells the launcher it asks for as its own name, which is then
         // taken for a file of the project's folder: it is started by its whole path.
         let found = find_program(program);
@@ -96,7 +97,7 @@ impl Client {
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(stderr)
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(spawn_error)?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
@@ -105,6 +106,7 @@ impl Client {
                 "no pipes to the adapter",
             )));
         };
+        let log_for_stderr = log.as_ref().and_then(|file| file.try_clone().ok());
         let mut client = match log {
             Some(file) => {
                 let reader = Tee::new(stdout, file.try_clone().ok(), "<<");
@@ -113,8 +115,22 @@ impl Client {
             }
             None => Self::new(stdout, stdin, wake),
         };
+        client.stderr = child
+            .stderr
+            .take()
+            .map(|source| StderrTail::start(source, log_for_stderr));
         client.process = Some(child);
         Ok(client)
+    }
+
+    /// The last lines the adapter wrote to its standard error (oldest first), for saying why it
+    /// went away. Empty for a client that was not started by [`Client::spawn`], or an adapter
+    /// that said nothing.
+    pub fn stderr_tail(&self) -> Vec<String> {
+        self.stderr
+            .as_ref()
+            .map(StderrTail::lines)
+            .unwrap_or_default()
     }
 
     // --- starting ---

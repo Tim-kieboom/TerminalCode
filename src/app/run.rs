@@ -130,12 +130,18 @@ impl App {
 
     /// "Debug: Start": builds the active configuration and runs it under the debugger.
     pub(super) fn debug_start(&mut self) {
-        if self.debug_active() {
+        if self.debug_active() || self.debug_starting() {
             self.state
                 .notify("a debug session is going: stop it first (ctrl+k x)");
             return;
         }
-        self.begin_run(Purpose::Debug);
+        // A plugin that is the debugger of the file in front takes it from here; the rest is
+        // debugged as the project's own binaries and examples.
+        match self.debugger_for_active_file() {
+            Ok(Some(plugin)) => self.start_plugin_session(&plugin),
+            Ok(None) => self.begin_run(Purpose::Debug),
+            Err(why) => self.state.notify_error(why),
+        }
     }
 
     fn begin_run(&mut self, purpose: Purpose) {

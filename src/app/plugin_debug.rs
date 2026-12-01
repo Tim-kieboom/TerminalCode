@@ -38,7 +38,7 @@ impl App {
         (program, args, env): (String, Vec<String>, Vec<String>),
         cwd: PathBuf,
     ) {
-        if self.debug_active() {
+        if self.debug_active() || self.debug_starting() {
             self.send_to_plugin(
                 plugin,
                 ToPlugin::Refused {

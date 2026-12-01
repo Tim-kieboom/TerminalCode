@@ -32,6 +32,7 @@ mod completion;
 mod config_files;
 pub(crate) mod debug;
 mod debug_hover;
+pub(crate) mod debug_plugin;
 mod debug_view;
 mod definition;
 mod diagnostics;
@@ -590,6 +591,8 @@ impl App {
             } => self.path_listing_ready(request, dir, result),
             Event::SystemPick { path, failed } => self.system_pick_done(path, failed),
             Event::DebugChanged => self.debug_changed(),
+            Event::DebuggerChecked { request, result } => self.debugger_checked(request, result),
+            Event::DebuggerBuilt { request, outcome } => self.debugger_built(request, outcome),
             Event::RunList(list) => self.run_list_ready(list),
             Event::RunBuilt {
                 id,

@@ -272,6 +272,12 @@ impl App {
         }
     }
 
+    /// Whether the plugin runs, for tests.
+    #[cfg(test)]
+    pub(crate) fn plugin_is_running(&self, id: &str) -> bool {
+        self.plugins.manager.is_running(id)
+    }
+
     /// Reads the module and starts it with what it declared.
     pub(super) fn start_plugin(&mut self, installed: &Installed) {
         let id = installed.id();

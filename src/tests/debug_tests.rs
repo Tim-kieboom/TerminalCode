@@ -587,6 +587,48 @@ fn an_adapter_that_goes_away_ends_the_session() {
 }
 
 #[test]
+fn an_adapter_that_dies_saying_why_has_its_last_words_in_the_tab_and_the_message() {
+    let adapter: AdapterFactory = Arc::new(|wake| {
+        let script = "echo 'python 3.6 is too old' >&2; echo 'need 3.8 or later' >&2; exit 3";
+        crate::dap::Client::spawn("sh", &["-c".to_owned(), script.to_owned()], wake)
+    });
+    let mut rig = rig_with(Setup::default(), Some(adapter));
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for_status("the end", |status| matches!(status, Status::Ended(_)));
+    assert!(
+        rig.said_has("the debug adapter went away"),
+        "{:?}",
+        rig.said()
+    );
+    assert!(
+        rig.said_has("(it said: need 3.8 or later)"),
+        "{:?}",
+        rig.said()
+    );
+    rig.wait_for("the tab to show what it said", |rig| {
+        let tab = rig.tab_text();
+        tab.contains("[the adapter said:]")
+            && tab.contains("python 3.6 is too old")
+            && tab.contains("need 3.8 or later")
+    });
+}
+
+#[test]
+fn an_adapter_that_goes_away_without_a_word_has_no_said_line() {
+    let mut rig = debugging(|adapter, _root| {
+        adapter.answer_initialize(json!({}));
+    });
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for_status("the end", |status| matches!(status, Status::Ended(_)));
+    assert!(!rig.said_has("it said"), "{:?}", rig.said());
+    assert!(!rig.tab_text().contains("the adapter said"));
+}
+
+#[test]
 fn a_command_of_the_file_cannot_be_debugged() {
     let mut rig = rig_with(
         Setup {

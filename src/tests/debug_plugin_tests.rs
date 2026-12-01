@@ -1,0 +1,427 @@
+//! A session a plugin is the debugger of (plugin API 1.16): from the Debug key, through the
+//! plugin's two calls and the build in the tab, to the adapter being started with the settings the
+//! plugin gave (kept to the keys of its manifest), against a plugin made of WebAssembly text and a
+//! scripted adapter.
+
+#![cfg(unix)]
+
+use std::fs;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use super::debug_tests::{is_stopped, scripted};
+use super::run_tests::Rig;
+use crate::app::App;
+use crate::app::debug::Adapter as AdapterFactory;
+use crate::app::state::AppState;
+use crate::event::action::Action;
+use crate::persist::saved_state::{PluginRecord, SavedState};
+use crate::plugins::fixtures::{Echo, First, TYPE_AT};
+
+/// `debug_prepare` and `debug_launch` differ at their seventh letter.
+const AT_KIND: u32 = TYPE_AT + 6;
+
+const MANIFEST: &str = "capabilities = [\"debug.adapter\", \"process.run\"]\nrun = [\"sh -c *\"]\n\
+[debugger]\nextensions = [\"go\"]\ncommand = [\"fake-adapter\"]\nlaunch_keys = [\"program\", \"args\"]\n";
+
+const BUILD: &str = r#"{"type":"debug_build","request":1,"build":{"program":"sh","args":["-c","echo building the program; echo and a warning >&2"]},"state":"S"}"#;
+const NO_BUILD: &str = r#"{"type":"debug_build","request":1,"state":"S"}"#;
+const FAILING_BUILD: &str = r#"{"type":"debug_build","request":1,"build":{"program":"sh","args":["-c","echo no good >&2; exit 3"]}}"#;
+const SLOW_BUILD: &str =
+    r#"{"type":"debug_build","request":1,"build":{"program":"sh","args":["-c","sleep 30"]}}"#;
+const NOTHING: &str =
+    r#"{"type":"debug_failed","request":1,"message":"no go.mod above this file"}"#;
+const SETTINGS: &str = r#"{"type":"debug_settings","request":1,"settings":"{\"program\":\"/p/app\",\"args\":[\"a\"],\"preRunCommands\":[\"rm -rf x\"]}"}"#;
+
+/// A plugin that answers the first call with `build` and the second with `settings`.
+fn debugger(build: &str, settings: &str) -> Vec<u8> {
+    Echo::new(First::Echo)
+        .asks_on_byte(AT_KIND, b'p', build)
+        .asks_on_byte(AT_KIND, b'l', settings)
+        .build()
+}
+
+fn record(manifest_run: &[&str]) -> PluginRecord {
+    PluginRecord {
+        enabled: true,
+        capabilities: vec!["debug.adapter".to_owned(), "process.run".to_owned()],
+        run: manifest_run.iter().map(|text| (*text).to_owned()).collect(),
+        adapter: "fake-adapter".to_owned(),
+        ..PluginRecord::default()
+    }
+}
+
+struct Plugin<'a> {
+    id: &'a str,
+    manifest: &'a str,
+    module: Vec<u8>,
+}
+
+/// A project with `main.go` in front, the plugins installed and turned on, and a folder that is
+/// trusted when `trusted`.
+fn rig(plugins: &[Plugin<'_>], trusted: bool, adapter: AdapterFactory) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("main.go"), "package main\n").unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let mut saved = SavedState::default();
+    if trusted {
+        saved.trust(&root.to_string_lossy());
+    }
+    for plugin in plugins {
+        let folder = config.path().join("plugins").join(plugin.id);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("manifest.toml"),
+            format!(
+                "id = \"{}\"\nname = \"{}\"\nversion = \"0.1.0\"\nabi = \"1.16\"\nwasm = \"plugin.wasm\"\n{}",
+                plugin.id, plugin.id, plugin.manifest
+            ),
+        )
+        .unwrap();
+        fs::write(folder.join("plugin.wasm"), &plugin.module).unwrap();
+        saved.set_plugin(plugin.id, record(&["sh -c *"]));
+    }
+    let mut state = AppState::default();
+    state.open_project(&root).unwrap();
+    let (tx, events) = mpsc::channel(1024);
+    // The plugins are started when the events are given, so the rest comes first.
+    let app = App::new(state)
+        .with_debug_adapter(adapter)
+        .with_config_dir(Some(config.path().to_path_buf()))
+        .with_saved_state(saved)
+        .with_events(tx);
+    let mut rig = Rig {
+        app,
+        events,
+        terminal: Terminal::new(TestBackend::new(110, 30)).unwrap(),
+        _dir: dir,
+        config,
+        root: root.clone(),
+    };
+    rig.wait_for("the plugins", |rig| {
+        plugins
+            .iter()
+            .all(|plugin| rig.app.plugin_is_running(plugin.id))
+    });
+    rig.app
+        .state_mut()
+        .workspace_mut()
+        .open_path(&root.join("main.go"))
+        .unwrap();
+    rig
+}
+
+fn one(build: &str, settings: &str, manifest: &str, adapter: AdapterFactory) -> Rig {
+    rig(
+        &[Plugin {
+            id: "hello",
+            manifest,
+            module: debugger(build, settings),
+        }],
+        true,
+        adapter,
+    )
+}
+
+/// An adapter factory that counts how often it is asked to start, and starts the scripted one.
+fn counted(
+    started: &Arc<AtomicUsize>,
+    script: impl FnOnce(&mut crate::dap::test_support::Adapter) + Send + 'static,
+) -> AdapterFactory {
+    let inner = scripted(script);
+    let started = Arc::clone(started);
+    Arc::new(move |wake| {
+        started.fetch_add(1, Ordering::SeqCst);
+        inner(wake)
+    })
+}
+
+/// What an adapter says to get to the stop: it keeps what `launch` was given for the test.
+fn stopping(
+    launched: Arc<Mutex<Option<(String, Value)>>>,
+) -> impl FnOnce(&mut crate::dap::test_support::Adapter) + Send + 'static {
+    move |adapter| {
+        let arguments =
+            adapter.answer_initialize(json!({ "supportsConfigurationDoneRequest": true }));
+        let (launch, launching) = adapter.expect_request("launch");
+        *launched.lock().unwrap() = Some((
+            arguments["adapterID"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            launching,
+        ));
+        adapter.event("initialized", Value::Null);
+        let (done, _) = adapter.expect_request("configurationDone");
+        adapter.respond(done, "configurationDone", Value::Null);
+        adapter.respond(launch, "launch", Value::Null);
+        adapter.event("stopped", crate::dap::test_support::stopped("entry", 1));
+        let (stack, _) = adapter.expect_request("stackTrace");
+        adapter.respond(stack, "stackTrace", json!({ "stackFrames": [] }));
+        while adapter.next().is_some() {}
+    }
+}
+
+/// What the plugin was last sent, as its pane shows it.
+fn plugin_heard(rig: &Rig) -> String {
+    match rig
+        .app
+        .state()
+        .plugin_view(&crate::ui::PluginViewId::new("hello"))
+        .map(|view| view.content())
+    {
+        Some(crate::ui::view::ViewNode::Lines(lines)) => lines
+            .first()
+            .map(|line| line.text.to_string())
+            .unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+fn started_count(started: &Arc<AtomicUsize>) -> usize {
+    started.load(Ordering::SeqCst)
+}
+
+#[test]
+fn a_build_in_the_tab_then_the_settings_start_the_adapter_with_only_the_listed_keys() {
+    let launched = Arc::new(Mutex::new(None));
+    let started = Arc::new(AtomicUsize::new(0));
+    let mut rig = one(
+        BUILD,
+        SETTINGS,
+        MANIFEST,
+        counted(&started, stopping(Arc::clone(&launched))),
+    );
+
+    rig.app.run_action(Action::Debug);
+    rig.wait_for_status("the stop", is_stopped);
+
+    let (adapter_id, launching) = launched.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        adapter_id, "hello",
+        "the plugin is what the client calls itself"
+    );
+    assert_eq!(launching, json!({ "program": "/p/app", "args": ["a"] }));
+    assert!(
+        rig.said_has("asked for settings its manifest does not list")
+            && rig.said_has("preRunCommands"),
+        "{:?}",
+        rig.said()
+    );
+    let tab = rig.tab_text();
+    assert!(tab.contains("[sh -c echo building the program"), "{tab}");
+    assert!(tab.contains("building the program"), "{tab}");
+    assert!(tab.contains("and a warning"), "{tab}");
+    assert_eq!(rig.tabs(), 1);
+    // The state the plugin handed over with its build came back with the second call.
+    assert_eq!(
+        plugin_heard(&rig),
+        r#"{"type":"debug_launch","request":1,"state":"S"}"#
+    );
+    assert_eq!(started_count(&started), 1);
+}
+
+#[test]
+fn a_program_that_needs_no_build_goes_straight_to_the_settings() {
+    let launched = Arc::new(Mutex::new(None));
+    let mut rig = one(
+        NO_BUILD,
+        SETTINGS,
+        MANIFEST,
+        scripted(stopping(Arc::clone(&launched))),
+    );
+
+    rig.app.run_action(Action::Debug);
+    rig.wait_for_status("the stop", is_stopped);
+
+    assert!(launched.lock().unwrap().is_some());
+    assert_eq!(
+        rig.tabs(),
+        1,
+        "the program is started in a tab all the same"
+    );
+}
+
+#[test]
+fn the_plugin_is_asked_about_the_file_in_front_from_the_root_of_the_project() {
+    let mut rig = one(NOTHING, SETTINGS, MANIFEST, scripted(|_| {}));
+
+    rig.app.run_action(Action::Debug);
+    rig.wait_for("the plugin to be asked", |rig| {
+        plugin_heard(rig) == r#"{"type":"debug_prepare","request":1,"file":"main.go"}"#
+    });
+}
+
+#[test]
+fn a_build_that_fails_ends_the_session_before_an_adapter_starts() {
+    let started = Arc::new(AtomicUsize::new(0));
+    let mut rig = one(FAILING_BUILD, SETTINGS, MANIFEST, counted(&started, |_| {}));
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the failure", |rig| rig.said_has("the build failed"));
+    assert!(rig.said_has("it ended with code 3"), "{:?}", rig.said());
+    rig.wait_for("the tab to say so", |rig| {
+        let tab = rig.tab_text();
+        tab.contains("no good") && tab.contains("[the build failed: it ended with code 3]")
+    });
+    assert_eq!(started_count(&started), 0);
+    assert!(
+        !plugin_heard(&rig).contains("debug_launch"),
+        "the plugin is not asked for settings"
+    );
+    assert!(!rig.app.state().debug().status.is_active());
+}
+
+#[test]
+fn what_the_plugin_says_it_cannot_debug_is_shown_and_nothing_starts() {
+    let started = Arc::new(AtomicUsize::new(0));
+    let mut rig = one(NOTHING, SETTINGS, MANIFEST, counted(&started, |_| {}));
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the message", |rig| {
+        rig.said_has("no go.mod above this file")
+    });
+    assert_eq!(started_count(&started), 0);
+    assert_eq!(rig.tabs(), 0, "no tab was made for it");
+}
+
+#[test]
+fn a_runtime_the_machine_lacks_is_told_in_the_plugins_words_before_the_plugin_is_asked() {
+    let manifest = format!(
+        "{MANIFEST}[[debugger.requires]]\ncommand = \"trcode-no-such-runtime\"\nargs = [\"--version\"]\nexpect = \">=1.21\"\nmessage = \"Install Go 1.21 or later\"\n"
+    );
+    let started = Arc::new(AtomicUsize::new(0));
+    let mut rig = one(BUILD, SETTINGS, &manifest, counted(&started, |_| {}));
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the message", |rig| {
+        rig.said_has("could not be started") && rig.said_has("Install Go 1.21 or later")
+    });
+    assert_eq!(started_count(&started), 0);
+    assert!(
+        !plugin_heard(&rig).contains("debug_prepare"),
+        "the plugin was not asked: {}",
+        plugin_heard(&rig)
+    );
+}
+
+#[test]
+fn a_folder_that_is_not_trusted_asks_the_user_and_the_plugin_is_not_asked() {
+    let started = Arc::new(AtomicUsize::new(0));
+    let mut rig = rig(
+        &[Plugin {
+            id: "hello",
+            manifest: MANIFEST,
+            module: debugger(BUILD, SETTINGS),
+        }],
+        false,
+        counted(&started, |_| {}),
+    );
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the question", |rig| {
+        matches!(
+            rig.app.state().popup(),
+            crate::app::state::Popup::Confirm(_)
+        )
+    });
+    assert!(
+        rig.said_has("trust the folder, then start again"),
+        "{:?}",
+        rig.said()
+    );
+    assert!(!plugin_heard(&rig).contains("debug_prepare"));
+    assert_eq!(started_count(&started), 0);
+}
+
+#[test]
+fn stop_while_the_build_goes_kills_it_and_nothing_goes_on() {
+    let started = Arc::new(AtomicUsize::new(0));
+    let mut rig = one(SLOW_BUILD, SETTINGS, MANIFEST, counted(&started, |_| {}));
+    rig.app.run_action(Action::Debug);
+    rig.wait_for("the build to start", |rig| {
+        rig.tab_text().contains("[sh -c sleep 30]")
+    });
+
+    rig.app.run_action(Action::DebugStop);
+
+    rig.wait_for("the tab to say so", |rig| {
+        rig.tab_text().contains("[stopped]")
+    });
+    assert!(rig.said_has("the debug session was stopped"));
+    // The build was killed: its end comes as a stop, and does not ask the plugin for settings.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    rig.wait_for("the events", |_| true);
+    assert!(!plugin_heard(&rig).contains("debug_launch"));
+    assert_eq!(started_count(&started), 0);
+    // A new session can start.
+    rig.app.run_action(Action::Debug);
+    rig.wait_for("a second start", |rig| {
+        !rig.said_has("a debug session is going")
+    });
+}
+
+#[test]
+fn debug_while_a_session_is_starting_says_so() {
+    let mut rig = one(SLOW_BUILD, SETTINGS, MANIFEST, scripted(|_| {}));
+    rig.app.run_action(Action::Debug);
+    rig.wait_for("the build to start", |rig| {
+        rig.tab_text().contains("[sh -c sleep 30]")
+    });
+
+    rig.app.run_action(Action::Debug);
+
+    assert!(rig.said_has("a debug session is going: stop it first"));
+    rig.app.run_action(Action::DebugStop);
+}
+
+#[test]
+fn two_plugins_that_debug_the_same_files_are_named_and_neither_is_chosen() {
+    let plugin = |id| Plugin {
+        id,
+        manifest: MANIFEST,
+        module: debugger(BUILD, SETTINGS),
+    };
+    let started = Arc::new(AtomicUsize::new(0));
+    let mut rig = rig(
+        &[plugin("alpha"), plugin("beta")],
+        true,
+        counted(&started, |_| {}),
+    );
+
+    rig.app.run_action(Action::Debug);
+
+    assert!(
+        rig.said_has("more than one plugin debugs .go files (alpha, beta)"),
+        "{:?}",
+        rig.said()
+    );
+    assert_eq!(started_count(&started), 0);
+}
+
+#[test]
+fn a_file_no_plugin_debugs_is_left_to_the_projects_own_binaries() {
+    let mut rig = one(BUILD, SETTINGS, MANIFEST, scripted(|_| {}));
+    fs::write(rig.root.join("notes.txt"), "x\n").unwrap();
+    rig.app
+        .state_mut()
+        .workspace_mut()
+        .open_path(&rig.root.join("notes.txt"))
+        .unwrap();
+
+    rig.app.run_action(Action::Debug);
+
+    // Nothing asked the plugin: the project has no cargo target, which is what Debug says.
+    rig.wait_for("the message", |rig| rig.said_has("nothing to run"));
+    assert!(!plugin_heard(&rig).contains("debug_prepare"));
+}

@@ -10,6 +10,7 @@ mod create_tests;
 mod cursor_tests;
 mod debug_hover_tests;
 mod debug_pane_tests;
+mod debug_plugin_tests;
 mod debug_tests;
 mod debug_toolbar_tests;
 mod debug_watch_tests;

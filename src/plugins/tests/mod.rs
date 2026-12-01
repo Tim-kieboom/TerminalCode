@@ -7,6 +7,7 @@ pub mod instance;
 pub mod manifest;
 pub mod menu;
 pub mod popup;
+pub mod requires;
 pub mod runs;
 pub mod search;
 pub mod tags;

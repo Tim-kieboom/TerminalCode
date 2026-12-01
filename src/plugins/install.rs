@@ -607,6 +607,6 @@ pub(crate) fn remove(plugins_dir: &Path, id: &str) -> Result<(), InstallError> {
     Ok(())
 }
 
-pub(super) fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
