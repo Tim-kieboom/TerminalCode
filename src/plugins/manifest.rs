@@ -365,6 +365,55 @@ fn judge_debugger(manifest: &Manifest, capabilities: &[Capability]) -> Result<()
     check_debugger(debugger).map_err(ManifestError::BadDebugger)
 }
 
+/// Whether `command` can be the adapter: a program name (no path) and its arguments, with the
+/// address of a socket adapter in one of them and nowhere else. `what` names it in the reasons.
+fn check_command(command: &[String], transport: Transport, what: &str) -> Result<(), String> {
+    let Some(program) = command.first() else {
+        return Err(format!(
+            "{what} is empty: it is the adapter and its arguments"
+        ));
+    };
+    if !is_program(program) {
+        return Err(format!(
+            "{what}: `{program}` is not a program name: a name with no path, such as `lldb-dap`"
+        ));
+    }
+    if command.iter().any(String::is_empty) {
+        return Err(format!("{what} has an empty word"));
+    }
+    // A socket adapter is told where to dial, and nothing else is: a placeholder with nothing to
+    // fill it would be passed to the adapter as it is.
+    let addresses = command
+        .iter()
+        .skip(1)
+        .filter(|word| word.contains(CLIENT_ADDR))
+        .count();
+    match (transport, addresses) {
+        (Transport::Socket, 0) => {
+            return Err(format!(
+                "{what}: a debugger that connects over a socket needs `{CLIENT_ADDR}` in its command, in the place of the address it dials"
+            ));
+        }
+        (Transport::Socket, 1) | (Transport::Stdio, 0) => {}
+        (Transport::Socket, _) => {
+            return Err(format!(
+                "{what}: `{CLIENT_ADDR}` is in the command more than once"
+            ));
+        }
+        (Transport::Stdio, _) => {
+            return Err(format!(
+                "{what}: `{CLIENT_ADDR}` is in the command of a debugger that talks over its standard streams: it would be passed as it is (`transport = \"socket\"`)"
+            ));
+        }
+    }
+    if command[0].contains(CLIENT_ADDR) {
+        return Err(format!(
+            "{what}: `{CLIENT_ADDR}` is an argument, not the program"
+        ));
+    }
+    Ok(())
+}
+
 fn check_debugger(debugger: &DebuggerDecl) -> Result<(), String> {
     if debugger.extensions.is_empty() {
         return Err("it names no extensions, so no file would be debugged with it".to_owned());
@@ -376,43 +425,19 @@ fn check_debugger(debugger: &DebuggerDecl) -> Result<(), String> {
             ));
         }
     }
-    let Some(program) = debugger.command.first() else {
-        return Err("`command` is empty: it is the adapter and its arguments".to_owned());
-    };
-    if !is_program(program) {
-        return Err(format!(
-            "`{program}` is not a program name: a name with no path, such as `lldb-dap`"
-        ));
-    }
-    if debugger.command.iter().any(String::is_empty) {
-        return Err("`command` has an empty word".to_owned());
-    }
-    // A socket adapter is told where to dial, and nothing else is: a placeholder with nothing to
-    // fill it would be passed to the adapter as it is.
-    let addresses = debugger
-        .command
-        .iter()
-        .skip(1)
-        .filter(|word| word.contains(CLIENT_ADDR))
-        .count();
-    match (debugger.transport, addresses) {
-        (Transport::Socket, 0) => {
-            return Err(format!(
-                "a debugger that connects over a socket needs `{CLIENT_ADDR}` in its command, in the place of the address it dials"
-            ));
+    check_command(&debugger.command, debugger.transport, "`command`")?;
+    for (system, decl) in [
+        ("linux", &debugger.linux),
+        ("macos", &debugger.macos),
+        ("windows", &debugger.windows),
+    ] {
+        if let Some(command) = decl.as_ref().and_then(|decl| decl.command.as_ref()) {
+            check_command(
+                command,
+                debugger.transport,
+                &format!("`[debugger.{system}]` `command`"),
+            )?;
         }
-        (Transport::Socket, 1) | (Transport::Stdio, 0) => {}
-        (Transport::Socket, _) => {
-            return Err(format!("`{CLIENT_ADDR}` is in the command more than once"));
-        }
-        (Transport::Stdio, _) => {
-            return Err(format!(
-                "`{CLIENT_ADDR}` is in the command of a debugger that talks over its standard streams: it would be passed as it is (`transport = \"socket\"`)"
-            ));
-        }
-    }
-    if debugger.command[0].contains(CLIENT_ADDR) {
-        return Err(format!("`{CLIENT_ADDR}` is an argument, not the program"));
     }
     if debugger.launch_keys.is_empty() {
         return Err(
@@ -432,7 +457,7 @@ fn check_debugger(debugger: &DebuggerDecl) -> Result<(), String> {
         }
         seen.push(key);
     }
-    for requirement in &debugger.requires {
+    for requirement in debugger.all_requires() {
         if !is_program(&requirement.command) {
             return Err(format!(
                 "`{}` in `requires` is not a program name: a name with no path",

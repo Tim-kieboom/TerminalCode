@@ -15,8 +15,8 @@
 
 pub use abi::{Abi, AbiError};
 pub use manifest::{
-    AdapterAsset, CLIENT_ADDR, DebuggerDecl, LanguageDecl, Manifest, Requirement, Thread,
-    Transport, platform,
+    AdapterAsset, CLIENT_ADDR, DebuggerDecl, LanguageDecl, Manifest, Requirement, SystemDecl,
+    Thread, Transport, platform, system,
 };
 pub use message::{
     ActionDecl, Capability, DebugBuildStep, DebugConfig, DebugTarget, FromPlugin, GitEntry,

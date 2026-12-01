@@ -209,7 +209,7 @@ pub(super) fn shown_adapter(installed: &Installed) -> String {
         .manifest
         .debugger
         .as_ref()
-        .map(|debugger| debugger.command.join(" "))
+        .map(|debugger| debugger.command_on(crate::plugin_api::system()).join(" "))
         .unwrap_or_default()
 }
 

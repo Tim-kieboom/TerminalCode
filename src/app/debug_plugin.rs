@@ -29,7 +29,9 @@ use super::run::tab_wake;
 use crate::dap::Client;
 use crate::event::Event;
 use crate::launch::{ConfigId, RunConfig, What};
-use crate::plugin_api::{Capability, DebugConfig, DebugTarget, Requirement, ToPlugin, Transport};
+use crate::plugin_api::{
+    Capability, DebugConfig, DebugTarget, Requirement, ToPlugin, Transport, system,
+};
 use crate::plugins::BuildCommand;
 use crate::plugins::debugger::Settings;
 use crate::plugins::install::{ADAPTER_DIR, marker};
@@ -198,7 +200,7 @@ impl App {
                 return;
             }
         };
-        let mut requirements = debugger.requires.clone();
+        let mut requirements = debugger.requires_on(system()).to_vec();
         // `TRCODE_DEBUG_ADAPTER` names the adapter of the debugger that ships with the editor, as it
         // did before that was a plugin (a program that is on the machine, not downloaded).
         let replacement = adapter_override()
@@ -571,12 +573,20 @@ impl App {
 /// plugin's folder and is checked against the hash it was installed with, so a file replaced
 /// since is not run; any other is looked up by name on the `PATH` when it starts.
 fn adapter_command(installed: &Installed) -> Result<(String, Vec<String>), String> {
+    adapter_command_on(installed, system())
+}
+
+/// [`adapter_command`] for the system `system` (`linux`, `macos` or `windows`).
+fn adapter_command_on(
+    installed: &Installed,
+    system: &str,
+) -> Result<(String, Vec<String>), String> {
     let debugger = installed
         .manifest
         .debugger
         .as_ref()
         .ok_or("it has no debugger")?;
-    let Some((program, args)) = debugger.command.split_first() else {
+    let Some((program, args)) = debugger.command_on(system).split_first() else {
         return Err("its debugger has no command".to_owned());
     };
     if debugger.assets.is_empty() {

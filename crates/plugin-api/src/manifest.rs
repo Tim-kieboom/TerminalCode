@@ -60,6 +60,9 @@
 //! expect = ">=1.21"                # the version the command prints; left out: it only must run
 //! message = "Go 1.21 or later is needed to build the program"
 //!
+//! [debugger.windows]               # what is different on a system (optional; also `linux`, `macos`)
+//! command = ["dlv.exe", "dap", "--client-addr", "${client_addr}"]
+//!
 //! [[debugger.asset]]               # the program, one per platform (optional)
 //! platform = "linux-x86_64"
 //! file = "dlv-linux-x86_64"        # in the release, next to this manifest
@@ -195,9 +198,84 @@ pub struct DebuggerDecl {
     /// What the machine must have, checked before a session starts.
     #[serde(default, rename = "requires")]
     pub requires: Vec<Requirement>,
+    /// What differs on Linux (`[debugger.linux]`), macOS and Windows: the command, and what must
+    /// be there, are replaced by the ones given (a part that is left out stays as it is above).
+    /// Python is `python3` on one system and `python` on another, and a program downloaded for
+    /// Windows is `dlv.exe`.
+    #[serde(default)]
+    pub linux: Option<SystemDecl>,
+    #[serde(default)]
+    pub macos: Option<SystemDecl>,
+    #[serde(default)]
+    pub windows: Option<SystemDecl>,
     /// The program for each platform; none when it is expected on the machine already.
     #[serde(default, rename = "asset")]
     pub assets: Vec<AdapterAsset>,
+}
+
+/// What a debugger has of its own on one system ([`DebuggerDecl::linux`] and the others): the
+/// parts it names replace the ones of the debugger, the others are left. Plugin API 1.16.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct SystemDecl {
+    /// The adapter as a command, as for the debugger.
+    #[serde(default)]
+    pub command: Option<Vec<String>>,
+    /// What the machine must have, instead of the debugger's list.
+    #[serde(default)]
+    pub requires: Option<Vec<Requirement>>,
+}
+
+impl DebuggerDecl {
+    fn on(&self, system: &str) -> Option<&SystemDecl> {
+        match system {
+            "linux" => self.linux.as_ref(),
+            "macos" => self.macos.as_ref(),
+            "windows" => self.windows.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The adapter as a command on `system` (`linux`, `macos` or `windows`, as
+    /// `std::env::consts::OS` says it).
+    pub fn command_on(&self, system: &str) -> &[String] {
+        self.on(system)
+            .and_then(|decl| decl.command.as_deref())
+            .unwrap_or(&self.command)
+    }
+
+    /// What the machine must have on `system`.
+    pub fn requires_on(&self, system: &str) -> &[Requirement] {
+        self.on(system)
+            .and_then(|decl| decl.requires.as_deref())
+            .unwrap_or(&self.requires)
+    }
+
+    /// Every command a debugger has: the one for all systems and each system's own.
+    pub fn commands(&self) -> impl Iterator<Item = &Vec<String>> {
+        std::iter::once(&self.command).chain(
+            [&self.linux, &self.macos, &self.windows]
+                .into_iter()
+                .flatten()
+                .filter_map(|decl| decl.command.as_ref()),
+        )
+    }
+
+    /// Every list of requirements a debugger has.
+    pub fn all_requires(&self) -> impl Iterator<Item = &Requirement> {
+        self.requires.iter().chain(
+            [&self.linux, &self.macos, &self.windows]
+                .into_iter()
+                .flatten()
+                .filter_map(|decl| decl.requires.as_ref())
+                .flatten(),
+        )
+    }
+}
+
+/// The system this editor runs on, as a [`DebuggerDecl`] names it.
+pub fn system() -> &'static str {
+    std::env::consts::OS
 }
 
 /// A program the machine must have for a debug adapter to work (a runtime such as `python3`),

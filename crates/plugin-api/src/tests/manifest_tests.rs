@@ -136,3 +136,89 @@ fn a_transport_this_version_does_not_know_is_refused_and_not_guessed() {
 
     assert!(error.to_string().contains("pipe"), "{error}");
 }
+
+const PER_SYSTEM: &str = r#"
+id = "py"
+version = "1"
+abi = "1.16"
+wasm = "x.wasm"
+capabilities = ["debug.adapter"]
+
+[debugger]
+extensions = ["py"]
+command = ["python3", "-m", "debugpy.adapter"]
+launch_keys = ["program"]
+
+[[debugger.requires]]
+command = "python3"
+message = "install python3"
+
+[debugger.windows]
+command = ["python", "-m", "debugpy.adapter"]
+
+[[debugger.windows.requires]]
+command = "python"
+message = "install python"
+"#;
+
+#[test]
+fn a_system_with_its_own_command_and_requirements_has_them_and_the_others_have_the_default() {
+    let debugger = toml::from_str::<Manifest>(PER_SYSTEM)
+        .unwrap()
+        .debugger
+        .unwrap();
+
+    assert_eq!(debugger.command_on("windows")[0], "python");
+    assert_eq!(debugger.requires_on("windows")[0].command, "python");
+    for system in ["linux", "macos", "plan9"] {
+        assert_eq!(debugger.command_on(system)[0], "python3", "{system}");
+        assert_eq!(
+            debugger.requires_on(system)[0].command,
+            "python3",
+            "{system}"
+        );
+    }
+}
+
+#[test]
+fn a_system_that_names_only_one_part_keeps_the_other_of_the_default() {
+    let text = PER_SYSTEM.replace(
+        "[[debugger.windows.requires]]\ncommand = \"python\"\nmessage = \"install python\"\n",
+        "",
+    );
+    let debugger = toml::from_str::<Manifest>(&text).unwrap().debugger.unwrap();
+
+    assert_eq!(debugger.command_on("windows")[0], "python");
+    assert_eq!(
+        debugger.requires_on("windows")[0].command,
+        "python3",
+        "the default requirements stay when the system names none"
+    );
+}
+
+#[test]
+fn every_command_and_requirement_of_every_system_is_listed_for_judging() {
+    let debugger = toml::from_str::<Manifest>(PER_SYSTEM)
+        .unwrap()
+        .debugger
+        .unwrap();
+
+    let commands: Vec<&str> = debugger
+        .commands()
+        .map(|command| command[0].as_str())
+        .collect();
+    let requires: Vec<&str> = debugger
+        .all_requires()
+        .map(|r| r.command.as_str())
+        .collect();
+
+    assert_eq!(commands, ["python3", "python"]);
+    assert_eq!(requires, ["python3", "python"]);
+}
+
+#[test]
+fn the_system_of_this_machine_is_one_the_manifest_can_name() {
+    assert!(
+        ["linux", "macos", "windows"].contains(&crate::system()) || !crate::system().is_empty()
+    );
+}

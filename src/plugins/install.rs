@@ -507,7 +507,11 @@ fn wanted_adapter(text: &[u8]) -> Result<Option<WantedAdapter>, InstallError> {
                 .collect::<Vec<_>>()
                 .join(", "),
         })?;
-    let program = debugger.command.first().cloned().unwrap_or_default();
+    let program = debugger
+        .command_on(crate::plugin_api::system())
+        .first()
+        .cloned()
+        .unwrap_or_default();
     Ok(Some(WantedAdapter {
         file: asset.file.clone(),
         sha256: asset.sha256.clone(),

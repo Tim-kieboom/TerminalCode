@@ -13,10 +13,12 @@ mkdir -p crates/rust-debug/bundled
 cp target/wasm32-unknown-unknown/release/trcode_rust_debug.wasm crates/rust-debug/bundled/rust_debug.wasm
 
 # What the module was built from, so that the test can tell when it is old: the plugin and the
-# plugin API it uses, without their tests. The test makes the same list (src/plugins/bundled.rs).
+# plugin API it uses, without their tests, with the carriage returns left out (a checkout on Windows
+# may have them in the text files; they do not change what is built). The test makes the same list
+# (src/plugins/tests/bundled.rs).
 LC_ALL=C find \
   crates/rust-debug/src crates/rust-debug/Cargo.toml crates/rust-debug/manifest.toml \
   crates/plugin-api/src crates/plugin-api/Cargo.toml \
   -type f -not -path '*/tests/*' -not -name tests.rs \
-  | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 > crates/rust-debug/bundled/SOURCES.sha256
+  | LC_ALL=C sort | xargs cat | tr -d '\r' | sha256sum | cut -d' ' -f1 > crates/rust-debug/bundled/SOURCES.sha256
 echo "built crates/rust-debug/bundled/rust_debug.wasm ($(wc -c < crates/rust-debug/bundled/rust_debug.wasm) bytes)"

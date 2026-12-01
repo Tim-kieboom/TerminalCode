@@ -663,3 +663,61 @@ fn the_address_in_the_command_of_a_stdio_debugger_would_be_passed_as_it_is_and_i
         "{reason}"
     );
 }
+
+#[test]
+fn a_command_of_a_system_is_judged_like_the_command_and_is_named_in_the_reason() {
+    for (command, expect) in [
+        ("[\"/usr/bin/python\"]", "not a program name"),
+        ("[]", "is empty"),
+        ("[\"python\", \"\"]", "has an empty word"),
+        (
+            "[\"python\", \"${client_addr}\"]",
+            "talks over its standard streams",
+        ),
+    ] {
+        let text = manifest_text(&format!(
+            "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"py\"]\ncommand = [\"python3\"]\nlaunch_keys = [\"program\"]\n[debugger.windows]\ncommand = {command}\n"
+        ));
+
+        let reason = bad_empty(&text);
+
+        assert!(
+            reason.contains("`[debugger.windows]` `command`"),
+            "{command}: {reason}"
+        );
+        assert!(reason.contains(expect), "{command}: {reason}");
+    }
+}
+
+#[test]
+fn a_socket_debugger_needs_the_address_in_the_command_of_every_system_too() {
+    let text = manifest_text(
+        "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"go\"]\ntransport = \"socket\"\ncommand = [\"dlv\", \"${client_addr}\"]\nlaunch_keys = [\"mode\"]\n[debugger.windows]\ncommand = [\"dlv.exe\", \"dap\"]\n",
+    );
+
+    let reason = bad_empty(&text);
+
+    assert!(
+        reason.contains("`[debugger.windows]` `command`")
+            && reason.contains("needs `${client_addr}`"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn the_requirements_of_a_system_are_judged_like_the_others() {
+    let text = manifest_text(
+        "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"py\"]\ncommand = [\"python3\"]\nlaunch_keys = [\"program\"]\n[[debugger.windows.requires]]\ncommand = \"C:\\\\python.exe\"\n",
+    );
+
+    assert!(bad_empty(&text).contains("not a program name"));
+}
+
+#[test]
+fn a_debugger_with_a_command_for_windows_is_good() {
+    let text = manifest_text(
+        "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"py\"]\ncommand = [\"python3\"]\nlaunch_keys = [\"program\"]\n[debugger.windows]\ncommand = [\"python\"]\n",
+    );
+
+    assert!(read_text(&text).is_ok());
+}

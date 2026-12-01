@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use super::{StepOutcome, adapter_command, default_adapter, override_adapter, run_step};
+use super::{
+    StepOutcome, adapter_command, adapter_command_on, default_adapter, override_adapter, run_step,
+};
 use crate::plugins::BuildCommand;
 use crate::plugins::index::Entry;
 use crate::plugins::install::{ADAPTER_DIR, MARKER_FILE, Marker, hex};
@@ -316,4 +318,48 @@ fn an_adapter_with_the_standard_streams_is_started_as_it_was_and_is_not_given_an
         client.wait_update(Duration::from_secs(20)),
         Some(crate::dap::Update::Closed(_))
     ));
+}
+
+// --- a command of its own on one system ---
+
+#[test]
+fn the_adapter_is_the_command_of_the_system_and_the_default_on_the_others() {
+    let root = tempfile::tempdir().unwrap();
+    let installed = plugin(
+        root.path(),
+        "[debugger.windows]\ncommand = [\"dlv.exe\", \"dap\"]\n",
+        None,
+        None,
+    );
+
+    assert_eq!(
+        adapter_command_on(&installed, "windows").unwrap(),
+        ("dlv.exe".to_owned(), vec!["dap".to_owned()])
+    );
+    assert_eq!(
+        adapter_command_on(&installed, "linux").unwrap(),
+        ("dlv".to_owned(), vec!["dap".to_owned()])
+    );
+}
+
+#[test]
+fn a_downloaded_adapter_of_windows_is_the_file_with_the_name_of_its_command() {
+    let root = tempfile::tempdir().unwrap();
+    let program = b"adapter";
+    let dir = root.path().join("go-debug");
+    let installed = plugin(
+        root.path(),
+        &format!(
+            "[debugger.windows]\ncommand = [\"dlv.exe\", \"dap\"]\n{}",
+            asset(&"0".repeat(64))
+        ),
+        None,
+        Some(program),
+    );
+    fs::write(dir.join(ADAPTER_DIR).join("dlv.exe"), program).unwrap();
+
+    let (path, args) = adapter_command_on(&installed, "windows").unwrap();
+
+    assert_eq!(Path::new(&path), dir.join(ADAPTER_DIR).join("dlv.exe"));
+    assert_eq!(args, ["dap"]);
 }

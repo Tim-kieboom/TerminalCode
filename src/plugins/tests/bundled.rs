@@ -50,7 +50,13 @@ fn sources_hash() -> String {
     files.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     let mut hash = Sha256::new();
     for file in files {
-        hash.update(fs::read(repo().join(file)).unwrap());
+        // Without the carriage returns a checkout on Windows may have put in (as the script does).
+        let text: Vec<u8> = fs::read(repo().join(file))
+            .unwrap()
+            .into_iter()
+            .filter(|byte| *byte != b'\r')
+            .collect();
+        hash.update(text);
     }
     hex(&hash.finalize())
 }
