@@ -78,6 +78,9 @@ pub(crate) struct Installed {
     pub capabilities: Vec<Capability>,
     /// The commands it may run (`process.run`), as the manifest lists them.
     pub run: Vec<RunPattern>,
+    /// The module, for a plugin that is part of the editor (see `bundled.rs`): it has no folder
+    /// to read it from.
+    pub bundled: Option<&'static [u8]>,
 }
 
 impl Installed {
@@ -91,8 +94,11 @@ impl Installed {
         super::tags::known(&self.manifest.tags)
     }
 
-    /// The module, read from the plugin's folder.
+    /// The module: the editor's own for a bundled plugin, else read from the plugin's folder.
     pub(crate) fn module(&self) -> Result<Vec<u8>, ManifestError> {
+        if let Some(module) = self.bundled {
+            return Ok(module.to_vec());
+        }
         let path = self.dir.join(self.manifest.module_file());
         let unreadable = |error: std::io::Error| ManifestError::ModuleUnreadable(error.to_string());
         let size = fs::metadata(&path).map_err(unreadable)?.len();
@@ -160,8 +166,31 @@ pub(crate) fn scan(plugins_dir: &Path, host: Host<'_>) -> Vec<Found> {
 pub(crate) fn read(dir: &Path, host: Host<'_>) -> Result<Installed, ManifestError> {
     let text = fs::read_to_string(dir.join(MANIFEST_FILE))
         .map_err(|error| ManifestError::Unreadable(error.to_string()))?;
+    read_text(&text, dir, host, None)
+}
+
+/// A plugin that is part of the editor: its manifest judged as one in a folder called as it is,
+/// and its module the editor's own.
+pub(crate) fn read_bundled(
+    manifest: &str,
+    module: &'static [u8],
+    plugins_dir: &Path,
+    host: Host<'_>,
+) -> Result<Installed, ManifestError> {
+    let id = toml::from_str::<Manifest>(manifest)
+        .map_err(|error| ManifestError::Invalid(error.to_string()))?
+        .id;
+    read_text(manifest, &plugins_dir.join(id), host, Some(module))
+}
+
+fn read_text(
+    text: &str,
+    dir: &Path,
+    host: Host<'_>,
+    bundled: Option<&'static [u8]>,
+) -> Result<Installed, ManifestError> {
     let mut manifest: Manifest =
-        toml::from_str(&text).map_err(|error| ManifestError::Invalid(error.to_string()))?;
+        toml::from_str(text).map_err(|error| ManifestError::Invalid(error.to_string()))?;
     // A language has no code, so no pane to place.
     if manifest.wasm.is_empty() && manifest.language.is_some() {
         manifest.view = false;
@@ -174,6 +203,7 @@ pub(crate) fn read(dir: &Path, host: Host<'_>) -> Result<Installed, ManifestErro
         manifest,
         capabilities,
         run,
+        bundled,
     })
 }
 

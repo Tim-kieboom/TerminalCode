@@ -51,6 +51,10 @@ pub(super) struct Debugging {
     pub(super) starting: Option<super::debug_plugin::Starting>,
     /// The number of the last call made to a debugger plugin.
     pub(super) requests: u64,
+    /// The session that goes was started by a plugin that is the debugger of the file, which
+    /// starts it again like any other; one a plugin started with a program it built itself (plugin
+    /// API 1.11) cannot be started again from here.
+    pub(super) by_debugger: bool,
     /// The expression the hover box waits for the value of.
     evaluating: evaluate::Evaluating,
     /// The session is being ended to start another one.
@@ -334,6 +338,7 @@ impl App {
         data.forget_stop();
         data.forget_watch_values();
         data.status = Status::Starting;
+        data.debugger = adapter_id.to_owned();
         self.needs_redraw = true;
     }
 
@@ -1103,10 +1108,12 @@ impl App {
     /// Whether the session that goes was started by a plugin (its configuration is none of the
     /// project's list).
     fn debug_of_plugin(&self) -> bool {
-        self.debug
-            .session
-            .as_ref()
-            .is_some_and(|active| active.config.as_str().starts_with(PLUGIN_CONFIG))
+        !self.debug.by_debugger
+            && self
+                .debug
+                .session
+                .as_ref()
+                .is_some_and(|active| active.config.as_str().starts_with(PLUGIN_CONFIG))
     }
 
     /// The name of the run configuration `id`, for the title of its tab.

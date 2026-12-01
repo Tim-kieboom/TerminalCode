@@ -65,9 +65,20 @@ struct Plugin<'a> {
 /// A project with `main.go` in front, the plugins installed and turned on, and a folder that is
 /// trusted when `trusted`.
 fn rig(plugins: &[Plugin<'_>], trusted: bool, adapter: AdapterFactory) -> Rig {
+    rig_with_cargo(plugins, trusted, adapter, |_| "cargo".to_owned())
+}
+
+/// [`rig`], with `cargo` as the program that is cargo (a script that says what the project has).
+fn rig_with_cargo(
+    plugins: &[Plugin<'_>],
+    trusted: bool,
+    adapter: AdapterFactory,
+    cargo: impl FnOnce(&std::path::Path) -> String,
+) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     fs::write(root.join("main.go"), "package main\n").unwrap();
+    let cargo = cargo(&root);
     let config = tempfile::tempdir().unwrap();
     let mut saved = SavedState::default();
     if trusted {
@@ -93,6 +104,7 @@ fn rig(plugins: &[Plugin<'_>], trusted: bool, adapter: AdapterFactory) -> Rig {
     // The plugins are started when the events are given, so the rest comes first.
     let app = App::new(state)
         .with_debug_adapter(adapter)
+        .with_cargo(&cargo)
         .with_config_dir(Some(config.path().to_path_buf()))
         .with_saved_state(saved)
         .with_events(tx);
@@ -225,6 +237,8 @@ fn a_build_in_the_tab_then_the_settings_start_the_adapter_with_only_the_listed_k
         r#"{"type":"debug_launch","request":1,"state":"S"}"#
     );
     assert_eq!(started_count(&started), 1);
+    // The pane says which plugin debugs and with what adapter.
+    assert_eq!(rig.app.state().debug().debugger, "hello: fake-adapter");
 }
 
 #[test]
@@ -254,7 +268,12 @@ fn the_plugin_is_asked_about_the_file_in_front_from_the_root_of_the_project() {
 
     rig.app.run_action(Action::Debug);
     rig.wait_for("the plugin to be asked", |rig| {
-        plugin_heard(rig) == r#"{"type":"debug_prepare","request":1,"file":"main.go"}"#
+        plugin_heard(rig)
+            == format!(
+                r#"{{"type":"debug_prepare","request":1,"file":"main.go","root":"{}","platform":"{}"}}"#,
+                rig.root.display(),
+                crate::plugin_api::platform::current()
+            )
     });
 }
 
@@ -424,4 +443,110 @@ fn a_file_no_plugin_debugs_is_left_to_the_projects_own_binaries() {
     // Nothing asked the plugin: the project has no cargo target, which is what Debug says.
     rig.wait_for("the message", |rig| rig.said_has("nothing to run"));
     assert!(!plugin_heard(&rig).contains("debug_prepare"));
+}
+
+/// A stand-in cargo in `root` that says the project has the binary `app` (and puts what it builds
+/// in `/built/target`).
+fn cargo_with_a_binary(root: &std::path::Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = json!({
+        "packages": [{ "name": "app", "manifest_path": root.join("Cargo.toml"), "targets": [{
+            "name": "app", "kind": ["bin"], "crate_types": ["bin"], "src_path": root.join("main.rs"),
+            "required-features": ["cli"],
+        }] }],
+        "target_directory": "/built/target",
+    });
+    fs::write(root.join("metadata.json"), metadata.to_string()).unwrap();
+    let script = root.join("cargo.sh");
+    fs::write(
+        &script,
+        "#!/bin/sh\ncat \"$(dirname \"$0\")/metadata.json\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    script.display().to_string()
+}
+
+#[test]
+fn the_run_configuration_the_user_chose_goes_to_the_plugin_that_debugs_its_files() {
+    // The files of the program are .rs files, which this plugin debugs; main.go is what is open.
+    let manifest = MANIFEST.replace("extensions = [\"go\"]", "extensions = [\"rs\"]");
+    let mut rig = rig_with_cargo(
+        &[Plugin {
+            id: "hello",
+            manifest: &manifest,
+            module: debugger(NOTHING, SETTINGS),
+        }],
+        true,
+        scripted(|_| {}),
+        cargo_with_a_binary,
+    );
+    rig.app.load_run_list_for_test();
+    rig.wait_for("the run list", |rig| rig.app.run_list_len() == Some(1));
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the plugin to be told", |rig| {
+        plugin_heard(rig).contains(r#""config":{"name":"#)
+    });
+    let heard = plugin_heard(&rig);
+    assert!(
+        heard.contains(r#""target":{"kind":"bin","name":"app","package":"app""#),
+        "{heard}"
+    );
+    assert!(heard.contains(r#""features":["cli"]"#), "{heard}");
+    assert!(heard.contains(r#""directory":"/built/target""#), "{heard}");
+    assert!(heard.contains(r#""release":false"#), "{heard}");
+    assert!(
+        heard.contains(&format!(r#""root":"{}""#, rig.root.display())),
+        "{heard}"
+    );
+}
+
+#[test]
+fn restart_ends_the_session_and_starts_the_plugin_again_from_the_top() {
+    let started = Arc::new(AtomicUsize::new(0));
+    // The adapter that goes: stops, then says goodbye when it is told to end the session.
+    let script = Arc::new(Mutex::new(Some(
+        |adapter: &mut crate::dap::test_support::Adapter| {
+            adapter.answer_initialize(json!({ "supportsConfigurationDoneRequest": true }));
+            let (launch, _) = adapter.expect_request("launch");
+            adapter.event("initialized", Value::Null);
+            let (done, _) = adapter.expect_request("configurationDone");
+            adapter.respond(done, "configurationDone", Value::Null);
+            adapter.respond(launch, "launch", Value::Null);
+            adapter.event("stopped", crate::dap::test_support::stopped("entry", 1));
+            let (stack, _) = adapter.expect_request("stackTrace");
+            adapter.respond(stack, "stackTrace", json!({ "stackFrames": [] }));
+            let (bye, _) = adapter.expect_request("disconnect");
+            adapter.respond(bye, "disconnect", Value::Null);
+            while adapter.next().is_some() {}
+        },
+    )));
+    let factory: AdapterFactory = {
+        let started = Arc::clone(&started);
+        Arc::new(move |wake| {
+            started.fetch_add(1, Ordering::SeqCst);
+            let Some(script) = script.lock().unwrap().take() else {
+                return Err(crate::dap::DapError::Spawn {
+                    program: "fake-adapter".to_owned(),
+                    source: std::io::Error::from(std::io::ErrorKind::NotFound),
+                });
+            };
+            let (client, fake) = crate::dap::test_support::fake_adapter_waking(wake, script);
+            std::mem::forget(fake);
+            Ok(client)
+        })
+    };
+    let mut rig = one(NO_BUILD, SETTINGS, MANIFEST, factory);
+    rig.app.run_action(Action::Debug);
+    rig.wait_for_status("the stop", is_stopped);
+
+    rig.app.run_action(Action::DebugRestart);
+
+    // Not refused as a session of a plugin's own: the plugin is asked again, as for a start.
+    rig.wait_for("the plugin to be asked again", |rig| {
+        plugin_heard(rig).contains(r#""type":"debug_prepare","request":2"#)
+    });
+    assert!(!rig.said_has("started by a plugin"), "{:?}", rig.said());
 }

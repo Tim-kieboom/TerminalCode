@@ -122,6 +122,9 @@ pub struct Target {
     source: PathBuf,
     manifest: PathBuf,
     required_features: Vec<String>,
+    /// Where cargo puts what it builds (`target`, or what `CARGO_TARGET_DIR` and the cargo
+    /// configuration say); empty when the metadata did not say.
+    target_directory: PathBuf,
 }
 
 impl Target {
@@ -142,6 +145,11 @@ impl Target {
     /// The features cargo will not build the target without.
     pub fn required_features(&self) -> &[String] {
         &self.required_features
+    }
+
+    /// Where cargo puts what it builds.
+    pub fn target_directory(&self) -> &Path {
+        &self.target_directory
     }
 }
 
@@ -196,7 +204,16 @@ impl Targets {
             let mut found: Vec<Target> = package
                 .targets
                 .into_iter()
-                .filter_map(|target| runnable(&package.name, &package.manifest_path, target))
+                .filter_map(|target| {
+                    runnable(
+                        (
+                            &package.name,
+                            &package.manifest_path,
+                            &metadata.target_directory,
+                        ),
+                        target,
+                    )
+                })
                 .collect();
             found.sort_by(|a, b| a.id.cmp(&b.id));
             targets.append(&mut found);
@@ -232,7 +249,10 @@ impl<'a> IntoIterator for &'a Targets {
 
 /// The target as a runnable one, or `None` when it is not (a library, a test, a bench, an
 /// example that is a library).
-fn runnable(package: &str, manifest: &Path, target: RawTarget) -> Option<Target> {
+fn runnable(
+    (package, manifest, target_directory): (&str, &Path, &Path),
+    target: RawTarget,
+) -> Option<Target> {
     let kind = match target.kind.as_slice() {
         [kind] if kind == "bin" => Kind::Bin,
         [kind] if kind == "example" => Kind::Example,
@@ -250,6 +270,7 @@ fn runnable(package: &str, manifest: &Path, target: RawTarget) -> Option<Target>
         source: target.src_path,
         manifest: manifest.to_path_buf(),
         required_features: target.required_features,
+        target_directory: target_directory.to_path_buf(),
     })
 }
 
@@ -267,6 +288,8 @@ fn first_words(text: &[u8]) -> String {
 struct Metadata {
     #[serde(default)]
     packages: Vec<RawPackage>,
+    #[serde(default)]
+    target_directory: PathBuf,
 }
 
 #[derive(Deserialize)]

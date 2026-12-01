@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use super::{StepOutcome, adapter_command, run_step};
+use super::{StepOutcome, adapter_command, override_adapter, run_step};
 use crate::plugins::BuildCommand;
 use crate::plugins::index::Entry;
 use crate::plugins::install::{ADAPTER_DIR, MARKER_FILE, Marker, hex};
@@ -213,4 +213,31 @@ fn a_build_that_is_stopped_is_killed_and_does_not_end_the_session_as_a_failure()
 
     assert_eq!(outcome, StepOutcome::Cancelled);
     assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+// --- TRCODE_DEBUG_ADAPTER ---
+
+fn requirement(command: &str) -> crate::plugin_api::Requirement {
+    toml::from_str(&format!("command = {command:?}\nargs = [\"--version\"]\n")).unwrap()
+}
+
+#[test]
+fn the_named_adapter_is_started_and_looked_for_in_place_of_the_one_of_the_manifest() {
+    let mut adapter = ("lldb-dap".to_owned(), vec!["--x".to_owned()]);
+    let mut requirements = [requirement("lldb-dap"), requirement("python3")];
+
+    override_adapter(&mut adapter, &mut requirements, "/opt/llvm/bin/lldb-dap-18");
+
+    assert_eq!(
+        adapter,
+        (
+            "/opt/llvm/bin/lldb-dap-18".to_owned(),
+            vec!["--x".to_owned()]
+        )
+    );
+    assert_eq!(requirements[0].command, "/opt/llvm/bin/lldb-dap-18");
+    assert_eq!(
+        requirements[1].command, "python3",
+        "what is not the adapter stays"
+    );
 }

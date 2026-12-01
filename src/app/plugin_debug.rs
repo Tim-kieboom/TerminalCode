@@ -75,6 +75,7 @@ impl App {
             );
             return;
         }
+        // (`start_debug` says it is not a debugger's session.)
         self.start_debug(&config, PathBuf::from(program), feeder);
         match self.debug_active() {
             true => self.send_to_plugin(plugin, ToPlugin::Done { request }),

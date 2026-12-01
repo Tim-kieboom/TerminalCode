@@ -3284,6 +3284,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "trcode-rust-debug"
+version = "0.22.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml",
+ "trcode-plugin-api",
+]
+
+[[package]]
 name = "trcode-syntax"
 version = "0.22.0"
 dependencies = [

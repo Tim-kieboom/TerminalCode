@@ -1,3 +1,5 @@
+pub mod bundled;
+pub mod bundled_rust_debug;
 pub mod calls;
 pub mod debugger;
 pub mod exec;

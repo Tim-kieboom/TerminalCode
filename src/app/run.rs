@@ -137,8 +137,8 @@ impl App {
         }
         // A plugin that is the debugger of the file in front takes it from here; the rest is
         // debugged as the project's own binaries and examples.
-        match self.debugger_for_active_file() {
-            Ok(Some(plugin)) => self.start_plugin_session(&plugin),
+        match self.debugger_for_start() {
+            Ok(Some((plugin, config))) => self.start_plugin_session(&plugin, config),
             Ok(None) => self.begin_run(Purpose::Debug),
             Err(why) => self.state.notify_error(why),
         }
@@ -728,6 +728,12 @@ impl App {
     pub(crate) fn with_cargo(mut self, program: &str) -> Self {
         self.runs.cargo = Some(program.to_owned());
         self
+    }
+
+    /// Works the list out, as the editor does when it starts, for tests.
+    #[cfg(test)]
+    pub(crate) fn load_run_list_for_test(&mut self) {
+        self.refresh_run_list();
     }
 
     /// How many configurations the list has, once it is worked out, for tests.

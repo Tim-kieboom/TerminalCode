@@ -29,6 +29,7 @@ const KNOWN: &[Tag] = &[
     Tag::new("git", Kind::Purpose),
     Tag::new("test", Kind::Purpose),
     Tag::new("language-server", Kind::Purpose),
+    Tag::new("debugger", Kind::Purpose),
     Tag::new("bend", Kind::Language),
     Tag::new("c", Kind::Language),
     Tag::new("c++", Kind::Language),

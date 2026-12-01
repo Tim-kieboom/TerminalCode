@@ -28,14 +28,17 @@ use super::debug::{Adapter, PLUGIN_CONFIG};
 use super::run::tab_wake;
 use crate::dap::Client;
 use crate::event::Event;
-use crate::launch::{ConfigId, RunConfig};
-use crate::plugin_api::{Capability, ToPlugin};
+use crate::launch::{ConfigId, RunConfig, What};
+use crate::plugin_api::{Capability, DebugConfig, DebugTarget, Requirement, ToPlugin};
 use crate::plugins::BuildCommand;
 use crate::plugins::debugger::Settings;
 use crate::plugins::install::{ADAPTER_DIR, marker};
 use crate::plugins::manifest::Installed;
 use crate::plugins::requires;
 use crate::pty::{Feeder, Session};
+
+/// The plugin that debugs what the Debug key starts, and the run configuration it is told of.
+type Debugger = (Box<str>, Option<RunConfig>);
 
 /// How long the plugin has to answer one of the two calls.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -76,22 +79,51 @@ pub(super) struct Starting {
     adapter: (String, Vec<String>),
     /// The id and the title of the terminal tab of the session.
     config: Option<RunConfig>,
+    /// The run configuration as the plugin is told of it, when the session is for one.
+    described: Option<DebugConfig>,
     feeder: Option<Feeder>,
     cancel: Arc<AtomicBool>,
 }
 
 impl App {
-    /// The running plugin that is the debugger of the file in front, if one. Two that claim
-    /// the same kind of file are told, not chosen between.
-    pub(super) fn debugger_for_active_file(&self) -> Result<Option<Box<str>>, String> {
+    /// The plugin that is the debugger of what the Debug key starts, and the run configuration
+    /// it is told of. The configuration the user chose (the picker) comes first when it is a cargo
+    /// target that a running plugin debugs (by the extension of its source file); else the file in
+    /// front decides, with no configuration. Two plugins that claim the same kind of file are told,
+    /// not chosen between.
+    pub(super) fn debugger_for_start(&self) -> Result<Option<Debugger>, String> {
+        let chosen =
+            self.effective_config()
+                .filter(|config| config.is_available())
+                .and_then(|config| match config.what() {
+                    What::Cargo(target) => target.source().extension().map(|extension| {
+                        (config.clone(), extension.to_string_lossy().into_owned())
+                    }),
+                    _ => None,
+                });
+        if let Some((config, extension)) = chosen
+            && let Some(plugin) = self.debugger_for_extension(&extension)?
+        {
+            return Ok(Some((plugin, Some(config))));
+        }
         let path = self.state.editor().buffer().path().map(Path::to_owned);
-        let Some(extension) = path
-            .as_deref()
-            .and_then(Path::extension)
-            .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
-        else {
+        let Some(extension) = path.as_deref().and_then(Path::extension) else {
             return Ok(None);
         };
+        let plugin = self.debugger_for_extension(&extension.to_string_lossy())?;
+        Ok(plugin.map(|plugin| (plugin, None)))
+    }
+
+    /// Which plugin the Debug key would hand the file in front to, for tests.
+    #[cfg(test)]
+    pub(crate) fn debugger_for_start_for_test(&self) -> Result<Option<Box<str>>, String> {
+        self.debugger_for_start()
+            .map(|chosen| chosen.map(|(plugin, _)| plugin))
+    }
+
+    /// The running plugin that is the debugger of files ending in `extension`, if one.
+    fn debugger_for_extension(&self, extension: &str) -> Result<Option<Box<str>>, String> {
+        let extension = extension.to_ascii_lowercase();
         let mut found: Vec<Box<str>> = self
             .plugins
             .manager
@@ -113,6 +145,17 @@ impl App {
             })
             .collect();
         found.sort();
+        // A plugin the user put in the plugins folder beats one that ships with the editor for
+        // the same files: it is what they chose.
+        let of_the_user = |id: &str| {
+            self.plugins
+                .manager
+                .installed(id)
+                .is_some_and(|installed| installed.bundled.is_none())
+        };
+        if found.iter().any(|id| of_the_user(id)) {
+            found.retain(|id| of_the_user(id));
+        }
         match found.len() {
             0 => Ok(None),
             1 => Ok(found.pop()),
@@ -124,7 +167,7 @@ impl App {
     }
 
     /// The Debug key, for a file that a plugin is the debugger of.
-    pub(super) fn start_plugin_session(&mut self, plugin: &str) {
+    pub(super) fn start_plugin_session(&mut self, plugin: &str, config: Option<RunConfig>) {
         let Some(installed) = self.plugins.manager.installed(plugin).cloned() else {
             return;
         };
@@ -137,13 +180,21 @@ impl App {
                 .notify("debugging runs code of the project: trust the folder, then start again");
             return;
         }
-        let adapter = match adapter_command(&installed) {
+        let mut adapter = match adapter_command(&installed) {
             Ok(adapter) => adapter,
             Err(why) => {
                 self.state.notify_error(format!("{plugin}: {why}"));
                 return;
             }
         };
+        let mut requirements = debugger.requires.clone();
+        // `TRCODE_DEBUG_ADAPTER` names the adapter of the debugger that ships with the editor, as it
+        // did before that was a plugin (a program that is on the machine, not downloaded).
+        let replacement = adapter_override()
+            .filter(|_| installed.bundled.is_some() && debugger.assets.is_empty());
+        if let Some(replacement) = replacement {
+            override_adapter(&mut adapter, &mut requirements, &replacement);
+        }
         let report = self.save_all_reporting();
         if !report.failed.is_empty() || !report.changed_on_disk.is_empty() {
             self.state
@@ -155,6 +206,14 @@ impl App {
                 .notify_error("debugging needs the event loop, which is not running");
             return;
         };
+        let described = match config.as_ref().map(|config| self.describe_config(config)) {
+            Some(Ok(described)) => Some(described),
+            Some(Err(why)) => {
+                self.state.notify_error(why);
+                return;
+            }
+            None => None,
+        };
         self.debug.requests += 1;
         let request = self.debug.requests;
         self.debug.starting = Some(Starting {
@@ -165,12 +224,12 @@ impl App {
             state: String::new(),
             adapter,
             config: None,
+            described,
             feeder: None,
             cancel: Arc::new(AtomicBool::new(false)),
         });
         self.state
             .notify(format!("{plugin}: starting the debugger"));
-        let requirements = debugger.requires;
         thread::spawn(move || {
             let result = requires::check_all(&requirements);
             let _ = events.blocking_send(Event::DebuggerChecked { request, result });
@@ -193,8 +252,19 @@ impl App {
         starting.stage = Stage::Preparing;
         starting.since = Instant::now();
         let plugin = starting.plugin.clone();
+        let config = starting.described.clone().map(Box::new);
         let file = self.relative_active_file();
-        self.send_to_plugin(&plugin, ToPlugin::DebugPrepare { request, file });
+        let root = self.project_root().display().to_string();
+        self.send_to_plugin(
+            &plugin,
+            ToPlugin::DebugPrepare {
+                request,
+                file,
+                root,
+                platform: crate::plugin_api::platform::current(),
+                config,
+            },
+        );
     }
 
     /// The plugin said what to build (the answer to the first call).
@@ -324,6 +394,13 @@ impl App {
             ));
         }
         let (program, args) = starting.adapter;
+        let shown = format!(
+            "{plugin}: {}",
+            Path::new(&program).file_name().map_or_else(
+                || program.clone(),
+                |name| name.to_string_lossy().into_owned()
+            )
+        );
         let adapter: Adapter = match self.debug.adapter.clone() {
             Some(adapter) => adapter,
             None => Arc::new(move |wake| Client::spawn(&program, &args, wake)),
@@ -335,6 +412,11 @@ impl App {
             Ok(Value::Object(settings.kept)),
             feeder,
         );
+        // The pane says which plugin debugs and with what, not only what the client calls itself.
+        if self.debug_active() {
+            self.state.debug_mut().debugger = shown;
+            self.debug.by_debugger = true;
+        }
     }
 
     /// The plugin cannot start a session (the answer to either call).
@@ -421,6 +503,39 @@ impl App {
         self.needs_redraw = true;
     }
 
+    /// The run configuration as a plugin is told of it: with the placeholders filled in and the
+    /// folder whole.
+    fn describe_config(&self, config: &RunConfig) -> Result<DebugConfig, String> {
+        let expanded = self.expand_config(config).map_err(str::to_owned)?;
+        let root = self.project_root();
+        let cwd = match &expanded.cwd {
+            Some(folder) => root.join(folder),
+            None => root,
+        };
+        let mut described = DebugConfig::new(config.name());
+        if let What::Cargo(target) = config.what() {
+            let id = target.id();
+            let mut shown = DebugTarget::new(
+                id.kind().as_str(),
+                id.name(),
+                id.package(),
+                target.manifest().display().to_string(),
+            );
+            shown.features = target.required_features().to_vec();
+            shown.directory = target.target_directory().display().to_string();
+            described.target = Some(shown);
+        }
+        described.args = expanded.args;
+        described.env = expanded
+            .env
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        described.cwd = cwd.display().to_string();
+        described.release = config.release();
+        Ok(described)
+    }
+
     /// The file in front as a path from the root of the project with `/`; empty for a buffer
     /// with no file, or one that is outside the project.
     fn relative_active_file(&self) -> String {
@@ -472,6 +587,28 @@ fn adapter_command(installed: &Installed) -> Result<(String, Vec<String>), Strin
         ));
     }
     Ok((path.display().to_string(), args.to_vec()))
+}
+
+/// The program `TRCODE_DEBUG_ADAPTER` names, when it is set.
+fn adapter_override() -> Option<String> {
+    std::env::var("TRCODE_DEBUG_ADAPTER")
+        .ok()
+        .filter(|program| !program.is_empty())
+}
+
+/// Starts `replacement` in the place of the adapter's program, and looks for it (not for the
+/// program it replaces) among the things the machine must have.
+fn override_adapter(
+    adapter: &mut (String, Vec<String>),
+    requirements: &mut [Requirement],
+    replacement: &str,
+) {
+    let original = std::mem::replace(&mut adapter.0, replacement.to_owned());
+    for requirement in requirements {
+        if requirement.command == original {
+            requirement.command = replacement.to_owned();
+        }
+    }
 }
 
 /// The command as the user reads it in the tab.

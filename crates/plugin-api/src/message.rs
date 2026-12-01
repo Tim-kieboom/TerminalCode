@@ -168,8 +168,24 @@ pub enum ToPlugin {
     /// debugger of that kind of file (needs [`Capability::DebugAdapter`]) what to build first.
     /// The answer is [`FromPlugin::DebugBuild`], or [`FromPlugin::DebugFailed`] when there is
     /// nothing to debug. The first of two calls: the plugin keeps nothing between them, whatever
-    /// it needs later it puts in `state` of its answer. Plugin API 1.16.
-    DebugPrepare { request: u64, file: String },
+    /// it needs later it puts in `state` of its answer. `root` is the whole path of the project's
+    /// folder (the adapter wants whole paths: `program`, `cwd`), and `config` the run
+    /// configuration the user has chosen (the Run picker, `.trcode/launch.toml`) when it is a
+    /// program the editor knows how to describe, so the plugin builds what the user chose and
+    /// not only what the file in front is. Plugin API 1.16.
+    DebugPrepare {
+        request: u64,
+        file: String,
+        #[serde(default)]
+        root: String,
+        /// The system and the processor the editor runs on, as `linux-x86_64` (see
+        /// [`crate::platform`]): a plugin built for WebAssembly cannot tell, and a program is
+        /// named differently on Windows.
+        #[serde(default)]
+        platform: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<Box<DebugConfig>>,
+    },
     /// The program is ready (the build the plugin asked for ended well, or it asked for none):
     /// `state` is what the plugin put in [`FromPlugin::DebugBuild`]. The answer is
     /// [`FromPlugin::DebugSettings`], the settings the adapter is started with, or
@@ -386,6 +402,79 @@ pub enum FromPlugin {
     /// A kind of message a later version of the plugin API has.
     #[serde(other)]
     Unknown,
+}
+
+/// The run configuration a debugger plugin is told of ([`ToPlugin::DebugPrepare`]): what to
+/// start, with the arguments, variables and folder the user gave it, the placeholders
+/// (`${file}`, `${workspaceFolder}`) filled in. Plugin API 1.16.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DebugConfig {
+    /// What the run list calls it.
+    pub name: String,
+    /// The cargo target it starts, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<DebugTarget>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Variables as `NAME=value`.
+    #[serde(default)]
+    pub env: Vec<String>,
+    /// The folder the program runs in, as a whole path.
+    #[serde(default)]
+    pub cwd: String,
+    /// Whether it is built in release mode.
+    #[serde(default)]
+    pub release: bool,
+}
+
+impl DebugConfig {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            target: None,
+            args: Vec::new(),
+            env: Vec::new(),
+            cwd: String::new(),
+            release: false,
+        }
+    }
+}
+
+/// A cargo target: a binary or an example of a package. Plugin API 1.16.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DebugTarget {
+    /// `bin` or `example`.
+    pub kind: String,
+    pub name: String,
+    pub package: String,
+    /// The `Cargo.toml` of the package, as a whole path.
+    pub manifest: String,
+    /// The features cargo will not build it without.
+    #[serde(default)]
+    pub features: Vec<String>,
+    /// Where cargo puts what it builds, as a whole path (empty when the editor does not know).
+    #[serde(default)]
+    pub directory: String,
+}
+
+impl DebugTarget {
+    pub fn new(
+        kind: impl Into<String>,
+        name: impl Into<String>,
+        package: impl Into<String>,
+        manifest: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind: kind.into(),
+            name: name.into(),
+            package: package.into(),
+            manifest: manifest.into(),
+            features: Vec::new(),
+            directory: String::new(),
+        }
+    }
 }
 
 /// A command a debugger plugin has the editor run before the debugger starts

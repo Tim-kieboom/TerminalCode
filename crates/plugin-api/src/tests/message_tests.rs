@@ -4,9 +4,9 @@
 //! not a change to the test.
 
 use crate::{
-    ActionDecl, Capability, DebugBuildStep, FromPlugin, GitEntry, GitKind, GitSection, GitSummary,
-    MAX_MESSAGE, Manifest, MessageError, Refusal, RunStream, ToPlugin, WireButton, WireLine,
-    WireMenuItem, WireSpan, WireView,
+    ActionDecl, Capability, DebugBuildStep, DebugConfig, DebugTarget, FromPlugin, GitEntry,
+    GitKind, GitSection, GitSummary, MAX_MESSAGE, Manifest, MessageError, Refusal, RunStream,
+    ToPlugin, WireButton, WireLine, WireMenuItem, WireSpan, WireView,
 };
 
 // --- ABI 1.0, as written ---
@@ -1451,8 +1451,11 @@ fn the_editor_asks_a_debugger_what_to_build_and_then_to_launch() {
     let prepare = ToPlugin::DebugPrepare {
         request: 4,
         file: "cmd/app/main.go".to_owned(),
+        root: "/p".to_owned(),
+        platform: "linux-x86_64".to_owned(),
+        config: None,
     };
-    let text = r#"{"type":"debug_prepare","request":4,"file":"cmd/app/main.go"}"#;
+    let text = r#"{"type":"debug_prepare","request":4,"file":"cmd/app/main.go","root":"/p","platform":"linux-x86_64"}"#;
     assert_eq!(prepare.to_bytes().unwrap(), text.as_bytes());
     assert_eq!(ToPlugin::from_bytes(text.as_bytes()), Ok(prepare));
 
@@ -1522,4 +1525,35 @@ fn a_debugger_gives_settings_as_text_or_says_why_not() {
     let text = r#"{"type":"debug_failed","request":5,"message":"no go.mod above this file"}"#;
     assert_eq!(failed.to_bytes().unwrap(), text.as_bytes());
     assert_eq!(FromPlugin::from_bytes(text.as_bytes()), Ok(failed));
+}
+
+#[test]
+fn the_run_configuration_comes_with_the_prepare_and_a_missing_one_is_none() {
+    let mut config = DebugConfig::new("app (bin)");
+    let mut target = DebugTarget::new("bin", "app", "app", "/p/Cargo.toml");
+    target.features = vec!["cli".to_owned()];
+    target.directory = "/p/target".to_owned();
+    config.target = Some(target);
+    config.args = vec!["--x".to_owned()];
+    config.env = vec!["A=1".to_owned()];
+    config.cwd = "/p".to_owned();
+    config.release = true;
+    let prepare = ToPlugin::DebugPrepare {
+        request: 1,
+        file: "src/main.rs".to_owned(),
+        root: "/p".to_owned(),
+        platform: "windows-x86_64".to_owned(),
+        config: Some(Box::new(config)),
+    };
+
+    let bytes = prepare.to_bytes().unwrap();
+
+    assert_eq!(ToPlugin::from_bytes(&bytes), Ok(prepare));
+    let text = String::from_utf8(bytes).unwrap();
+    assert!(text.contains(r#""target":{"kind":"bin","name":"app","package":"app","manifest":"/p/Cargo.toml","features":["cli"],"directory":"/p/target"}"#), "{text}");
+    let bare = r#"{"type":"debug_prepare","request":1,"file":"a.go"}"#;
+    assert!(matches!(
+        ToPlugin::from_bytes(bare.as_bytes()),
+        Ok(ToPlugin::DebugPrepare { config: None, .. })
+    ));
 }

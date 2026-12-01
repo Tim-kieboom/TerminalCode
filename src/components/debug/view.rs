@@ -255,7 +255,8 @@ impl DebugView {
         let live = state.has_keyboard(Focus::Debug);
         let (header, stack_area, vars_area, watch_area) = layout(inner);
         frame.render_widget(
-            Paragraph::new(status_line(&data.status)).style(theme.style("tab.inactive")),
+            Paragraph::new(status_line(&data.status, &data.debugger))
+                .style(theme.style("tab.inactive")),
             header,
         );
         let selected_style = |section: Section| {
@@ -376,7 +377,15 @@ fn split(body: Rect) -> (Rect, Rect, Rect) {
 }
 
 /// What the top line says about the session.
-fn status_line(status: &Status) -> String {
+fn status_line(status: &Status, debugger: &str) -> String {
+    let said = status_words(status);
+    match (said.is_empty(), debugger.is_empty()) {
+        (false, false) => format!("{said}  ·  {debugger}"),
+        _ => said,
+    }
+}
+
+fn status_words(status: &Status) -> String {
     match status {
         Status::Idle => String::new(),
         Status::Starting => "starting".to_owned(),

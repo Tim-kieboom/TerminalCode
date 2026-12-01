@@ -1,0 +1,21 @@
+id = "rust-debug"
+name = "Rust Debugger"
+version = "0.1.0"
+abi = "1.16"
+wasm = "rust_debug.wasm"
+view = false
+tags = ["debugger", "rust"]
+capabilities = ["debug.adapter", "process.run"]
+# The build of the program the user chose; nothing else is run through the plugin.
+run = ["cargo build *"]
+
+[debugger]
+extensions = ["rs"]
+command = ["lldb-dap"]
+# What lldb-dap takes as the arguments of `launch` that the plugin gives.
+launch_keys = ["program", "args", "cwd", "env", "stopOnEntry", "runInTerminal"]
+
+[[debugger.requires]]
+command = "lldb-dap"
+args = ["--version"]
+message = "lldb-dap comes with LLVM (a package called lldb, llvm or lldb-dap); the editor starts it from the PATH"

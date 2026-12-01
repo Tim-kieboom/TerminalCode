@@ -17,6 +17,7 @@ pub(crate) use crate::plugin_api::Thread;
 pub(crate) use runtime::fuel_for;
 pub(crate) use runtime::{BuildCommand, Notice, Runtime, WriteOp};
 
+pub(crate) mod bundled;
 mod calls;
 pub(crate) mod debugger;
 mod exec;

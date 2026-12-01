@@ -28,6 +28,10 @@ pub(super) struct Manager {
     pub(super) stopped: HashMap<Box<str>, String>,
     /// Plugins whose user has to be asked before they run.
     pub(super) waiting: VecDeque<Box<str>>,
+    /// Tests turn the plugins that ship with the editor on when they want them (a test that
+    /// does not is the editor with none of them, so what it checks does not depend on them).
+    #[cfg(test)]
+    pub(super) bundled_in_tests: bool,
     /// The plugin that was chosen in the list when it closed to ask a question: the
     /// list comes back, with it chosen, when the questions are answered.
     pub(super) return_to: Option<Box<str>>,
@@ -236,7 +240,7 @@ impl App {
         let Some(dir) = self.plugins_dir() else {
             return;
         };
-        self.plugins.manager.found = manifest::scan(&dir, Host::THIS);
+        self.rescan_plugin_folder(&dir);
         let found = self.plugins.manager.found.clone();
         for entry in found {
             match entry {
@@ -255,8 +259,68 @@ impl App {
         self.ask_about_next_plugin();
     }
 
+    /// Looks at the plugins folder again: what is in it, and the plugins that ship with the editor.
+    pub(super) fn rescan_plugin_folder(&mut self, dir: &std::path::Path) {
+        self.plugins.manager.found = manifest::scan(dir, Host::THIS);
+        self.add_bundled_plugins(dir);
+    }
+
+    /// Adds the plugins that ship with the editor to what was found, except one that a folder of
+    /// the user's has the id of (that one takes its place).
+    fn add_bundled_plugins(&mut self, plugins_dir: &std::path::Path) {
+        if !self.bundled_plugins_wanted() {
+            return;
+        }
+        for bundled in crate::plugins::bundled::ALL {
+            let judged =
+                manifest::read_bundled(bundled.manifest, bundled.module, plugins_dir, Host::THIS);
+            match judged {
+                Ok(installed) => {
+                    let taken = self.plugins.manager.found.iter().any(|found| match found {
+                        Ok(other) => other.id() == installed.id(),
+                        Err((folder, _)) => folder == installed.id(),
+                    });
+                    if !taken {
+                        self.plugins.manager.found.push(Ok(installed));
+                    }
+                }
+                // A manifest of the editor's own that is not good is a mistake of the editor's.
+                Err(error) => self.state.notify_error(format!(
+                    "a plugin that ships with the editor is broken: {error}"
+                )),
+            }
+        }
+    }
+
+    fn bundled_plugins_wanted(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.plugins.manager.bundled_in_tests
+        }
+        #[cfg(not(test))]
+        {
+            true
+        }
+    }
+
+    /// Turns the plugins that ship with the editor on in tests that want them.
+    #[cfg(test)]
+    pub(crate) fn with_bundled_plugins(mut self) -> Self {
+        self.plugins.manager.bundled_in_tests = true;
+        self
+    }
+
     fn start_if_turned_on(&mut self, installed: Installed) {
-        let Some(record) = self.saved_plugin(installed.id()) else {
+        let record = self.saved_plugin(installed.id());
+        // A plugin that ships with the editor is on unless the user turned it off, and is not asked
+        // about: what it may do is what the editor does for them.
+        if installed.bundled.is_some() {
+            if record.is_none_or(|record| record.enabled) {
+                self.allow_plugin(installed.id());
+            }
+            return;
+        }
+        let Some(record) = record else {
             return;
         };
         if !record.enabled {
@@ -270,6 +334,12 @@ impl App {
                 .waiting
                 .push_back(installed.id().into()),
         }
+    }
+
+    /// The plugin as the manager has it, for tests.
+    #[cfg(test)]
+    pub(crate) fn installed_plugin_for_test(&self, id: &str) -> Option<&Installed> {
+        self.plugins.manager.installed(id)
     }
 
     /// Whether the plugin runs, for tests.
@@ -472,6 +542,10 @@ impl App {
             self.state.notify(format!("no plugin named {id}"));
             return;
         };
+        if installed.bundled.is_some() {
+            self.allow_plugin(id);
+            return;
+        }
         match self.saved_plugin(id) {
             // Asked before, about all it asks for now: no need to ask again.
             Some(record) if covers(&record, &installed) => {

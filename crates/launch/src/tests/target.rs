@@ -114,6 +114,38 @@ fn the_features_a_target_needs_are_kept() {
 }
 
 #[test]
+fn where_cargo_puts_what_it_builds_is_kept_with_each_target() {
+    let json = json!({
+        "packages": [package("app", vec![target("app", "bin", "bin")])],
+        "target_directory": "/elsewhere/target",
+    })
+    .to_string()
+    .into_bytes();
+
+    let targets = Targets::from_metadata(&json).unwrap();
+
+    let found = targets.iter().next().unwrap();
+    assert_eq!(found.target_directory().to_str(), Some("/elsewhere/target"));
+}
+
+#[test]
+fn metadata_that_does_not_say_where_cargo_builds_leaves_it_empty() {
+    let json = metadata(vec![package("app", vec![target("app", "bin", "bin")])]);
+
+    let targets = Targets::from_metadata(&json).unwrap();
+
+    assert_eq!(
+        targets
+            .iter()
+            .next()
+            .unwrap()
+            .target_directory()
+            .as_os_str(),
+        ""
+    );
+}
+
+#[test]
 fn a_workspace_without_programs_has_no_targets() {
     let json = metadata(vec![package("lib", vec![target("lib", "lib", "lib")])]);
     assert!(Targets::from_metadata(&json).unwrap().is_empty());
