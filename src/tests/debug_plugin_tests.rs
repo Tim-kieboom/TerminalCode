@@ -550,3 +550,43 @@ fn restart_ends_the_session_and_starts_the_plugin_again_from_the_top() {
     });
     assert!(!rig.said_has("started by a plugin"), "{:?}", rig.said());
 }
+
+#[test]
+fn a_runtime_that_is_too_old_is_told_with_both_versions_before_the_plugin_is_asked() {
+    let manifest = format!(
+        "{MANIFEST}[[debugger.requires]]\ncommand = \"sh\"\nargs = [\"-c\", \"echo Python 3.6.9\"]\nexpect = \">=3.8\"\nmessage = \"Needs Python 3.8 or later\"\n"
+    );
+    let started = Arc::new(AtomicUsize::new(0));
+    let mut rig = one(BUILD, SETTINGS, &manifest, counted(&started, |_| {}));
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the message", |rig| {
+        rig.said_has("`sh` is 3.6.9, and 3.8.0 is needed: Needs Python 3.8 or later")
+    });
+    assert_eq!(started_count(&started), 0);
+    assert!(
+        !plugin_heard(&rig).contains("debug_prepare"),
+        "{}",
+        plugin_heard(&rig)
+    );
+}
+
+#[test]
+fn an_adapter_that_dies_saying_why_has_its_words_in_the_tab_of_the_plugins_session() {
+    let adapter: AdapterFactory = Arc::new(|wake| {
+        let script = "echo 'python 3.6 is too old' >&2; echo 'need 3.8 or later' >&2; exit 3";
+        crate::dap::Client::spawn("sh", &["-c".to_owned(), script.to_owned()], wake)
+    });
+    let mut rig = one(NO_BUILD, SETTINGS, MANIFEST, adapter);
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the message", |rig| {
+        rig.said_has("the debug adapter went away") && rig.said_has("(it said: need 3.8 or later)")
+    });
+    rig.wait_for("the tab to show what it said", |rig| {
+        let tab = rig.tab_text();
+        tab.contains("[the adapter said:]") && tab.contains("python 3.6 is too old")
+    });
+}
