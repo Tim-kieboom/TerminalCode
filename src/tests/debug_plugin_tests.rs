@@ -590,3 +590,63 @@ fn an_adapter_that_dies_saying_why_has_its_words_in_the_tab_of_the_plugins_sessi
         tab.contains("[the adapter said:]") && tab.contains("python 3.6 is too old")
     });
 }
+
+fn claiming(extension: &str) -> String {
+    MANIFEST.replace(
+        "extensions = [\"go\"]",
+        &format!("extensions = [\"{extension}\"]"),
+    )
+}
+
+#[test]
+fn the_file_in_front_chooses_its_debugger_and_the_run_configuration_goes_only_to_its_own() {
+    let rusty = claiming("rs");
+    let pythony = claiming("py");
+    let mut rig = rig_with_cargo(
+        &[
+            Plugin {
+                id: "rusty",
+                manifest: &rusty,
+                module: debugger(NOTHING, SETTINGS),
+            },
+            Plugin {
+                id: "pythony",
+                manifest: &pythony,
+                module: debugger(NOTHING, SETTINGS),
+            },
+        ],
+        true,
+        scripted(|_| {}),
+        cargo_with_a_binary,
+    );
+    rig.app.load_run_list_for_test();
+    rig.wait_for("the run list", |rig| rig.app.run_list_len() == Some(1));
+    let open = |rig: &mut Rig, name: &str| {
+        let path = rig.root.join(name);
+        fs::write(&path, "x\n").unwrap();
+        rig.app
+            .state_mut()
+            .workspace_mut()
+            .open_path(&path)
+            .unwrap();
+    };
+
+    // A file of Rust: the Rust debugger, told of the configuration (a binary of the project).
+    open(&mut rig, "main.rs");
+    assert_eq!(
+        rig.app.debugger_for_start_for_test(),
+        Ok(Some(("rusty".into(), true)))
+    );
+    // A file of Python: its own debugger, whatever the project's run configuration is.
+    open(&mut rig, "tool.py");
+    assert_eq!(
+        rig.app.debugger_for_start_for_test(),
+        Ok(Some(("pythony".into(), false)))
+    );
+    // A file nobody debugs: the configuration the user chose decides.
+    open(&mut rig, "notes.md");
+    assert_eq!(
+        rig.app.debugger_for_start_for_test(),
+        Ok(Some(("rusty".into(), true)))
+    );
+}

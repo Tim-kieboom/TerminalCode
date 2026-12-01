@@ -231,7 +231,7 @@ fn a_debugger_of_the_users_is_chosen_over_the_bundled_one_for_the_same_files() {
 
     let chosen = rig.app.debugger_for_start_for_test();
 
-    assert_eq!(chosen, Ok(Some("my-rust".into())));
+    assert_eq!(chosen, Ok(Some(("my-rust".into(), false))));
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn with_only_the_bundled_one_for_a_kind_of_file_it_is_the_one() {
 
     let chosen = rig.app.debugger_for_start_for_test();
 
-    assert_eq!(chosen, Ok(Some("rust-debug".into())));
+    assert_eq!(chosen, Ok(Some(("rust-debug".into(), false))));
 }
 
 #[test]

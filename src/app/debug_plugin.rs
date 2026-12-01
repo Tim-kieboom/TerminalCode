@@ -87,10 +87,13 @@ pub(super) struct Starting {
 
 impl App {
     /// The plugin that is the debugger of what the Debug key starts, and the run configuration
-    /// it is told of. The configuration the user chose (the picker) comes first when it is a cargo
-    /// target that a running plugin debugs (by the extension of its source file); else the file in
-    /// front decides, with no configuration. Two plugins that claim the same kind of file are told,
-    /// not chosen between.
+    /// it is told of. The file in front decides first: a plugin that debugs files of its kind is
+    /// the one for a file of its kind (F5 in a `.py` file debugs it, whatever run configuration
+    /// the project has). With none for the file, the configuration the user chose (the Run
+    /// picker) decides, when it is a cargo target that a running plugin debugs (by the extension
+    /// of its source file). The configuration is told to the plugin only when it is the one for
+    /// the configuration's files too. Two plugins that claim the same kind of file are told, not
+    /// chosen between.
     pub(super) fn debugger_for_start(&self) -> Result<Option<Debugger>, String> {
         let chosen =
             self.effective_config()
@@ -101,24 +104,30 @@ impl App {
                     }),
                     _ => None,
                 });
-        if let Some((config, extension)) = chosen
-            && let Some(plugin) = self.debugger_for_extension(&extension)?
-        {
-            return Ok(Some((plugin, Some(config))));
-        }
-        let path = self.state.editor().buffer().path().map(Path::to_owned);
-        let Some(extension) = path.as_deref().and_then(Path::extension) else {
-            return Ok(None);
+        let for_config = match &chosen {
+            Some((_, extension)) => self.debugger_for_extension(extension)?,
+            None => None,
         };
-        let plugin = self.debugger_for_extension(&extension.to_string_lossy())?;
-        Ok(plugin.map(|plugin| (plugin, None)))
+        let path = self.state.editor().buffer().path().map(Path::to_owned);
+        let for_file = match path.as_deref().and_then(Path::extension) {
+            Some(extension) => self.debugger_for_extension(&extension.to_string_lossy())?,
+            None => None,
+        };
+        Ok(match (for_file, for_config) {
+            (Some(plugin), Some(other)) if plugin == other => {
+                Some((plugin, chosen.map(|(config, _)| config)))
+            }
+            (Some(plugin), _) => Some((plugin, None)),
+            (None, Some(plugin)) => Some((plugin, chosen.map(|(config, _)| config))),
+            (None, None) => None,
+        })
     }
 
     /// Which plugin the Debug key would hand the file in front to, for tests.
     #[cfg(test)]
-    pub(crate) fn debugger_for_start_for_test(&self) -> Result<Option<Box<str>>, String> {
+    pub(crate) fn debugger_for_start_for_test(&self) -> Result<Option<(Box<str>, bool)>, String> {
         self.debugger_for_start()
-            .map(|chosen| chosen.map(|(plugin, _)| plugin))
+            .map(|chosen| chosen.map(|(plugin, config)| (plugin, config.is_some())))
     }
 
     /// The running plugin that is the debugger of files ending in `extension`, if one.
