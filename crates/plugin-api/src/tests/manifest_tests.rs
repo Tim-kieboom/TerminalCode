@@ -1,4 +1,4 @@
-use crate::{Capability, Manifest, platform};
+use crate::{CLIENT_ADDR, Capability, Manifest, Transport, platform};
 
 const DEBUGGER: &str = r#"
 id = "go-debug"
@@ -106,4 +106,33 @@ fn the_platform_of_this_machine_is_its_system_and_processor() {
     assert!(name.contains('-'));
     assert!(name.starts_with(std::env::consts::OS));
     assert!(name.ends_with(std::env::consts::ARCH));
+}
+
+fn debugger_with(transport: &str) -> String {
+    format!(
+        "id = \"x\"\nversion = \"1\"\nabi = \"1.16\"\nwasm = \"x.wasm\"\n\
+         [debugger]\nextensions = [\"go\"]\ncommand = [\"dlv\", \"dap\", \"--client-addr\", \"${{client_addr}}\"]\n\
+         launch_keys = [\"program\"]\n{transport}"
+    )
+}
+
+#[test]
+fn a_debugger_talks_over_its_standard_streams_unless_it_says_a_socket() {
+    let plain = toml::from_str::<Manifest>(&debugger_with("")).unwrap();
+    assert_eq!(plain.debugger.unwrap().transport, Transport::Stdio);
+
+    let stdio = toml::from_str::<Manifest>(&debugger_with("transport = \"stdio\"\n")).unwrap();
+    assert_eq!(stdio.debugger.unwrap().transport, Transport::Stdio);
+
+    let socket = toml::from_str::<Manifest>(&debugger_with("transport = \"socket\"\n")).unwrap();
+    let debugger = socket.debugger.unwrap();
+    assert_eq!(debugger.transport, Transport::Socket);
+    assert!(debugger.command.iter().any(|word| word == CLIENT_ADDR));
+}
+
+#[test]
+fn a_transport_this_version_does_not_know_is_refused_and_not_guessed() {
+    let error = toml::from_str::<Manifest>(&debugger_with("transport = \"pipe\"\n")).unwrap_err();
+
+    assert!(error.to_string().contains("pipe"), "{error}");
 }

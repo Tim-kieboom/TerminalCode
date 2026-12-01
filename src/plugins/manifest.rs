@@ -7,8 +7,8 @@ use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 
 use crate::plugin_api::{
-    Abi, AbiError, Capability, DebuggerDecl, LanguageDecl, Manifest, RunPattern, parse_all,
-    platform,
+    Abi, AbiError, CLIENT_ADDR, Capability, DebuggerDecl, LanguageDecl, Manifest, RunPattern,
+    Transport, parse_all, platform,
 };
 
 /// The manifest's name in a plugin's folder.
@@ -386,6 +386,33 @@ fn check_debugger(debugger: &DebuggerDecl) -> Result<(), String> {
     }
     if debugger.command.iter().any(String::is_empty) {
         return Err("`command` has an empty word".to_owned());
+    }
+    // A socket adapter is told where to dial, and nothing else is: a placeholder with nothing to
+    // fill it would be passed to the adapter as it is.
+    let addresses = debugger
+        .command
+        .iter()
+        .skip(1)
+        .filter(|word| word.contains(CLIENT_ADDR))
+        .count();
+    match (debugger.transport, addresses) {
+        (Transport::Socket, 0) => {
+            return Err(format!(
+                "a debugger that connects over a socket needs `{CLIENT_ADDR}` in its command, in the place of the address it dials"
+            ));
+        }
+        (Transport::Socket, 1) | (Transport::Stdio, 0) => {}
+        (Transport::Socket, _) => {
+            return Err(format!("`{CLIENT_ADDR}` is in the command more than once"));
+        }
+        (Transport::Stdio, _) => {
+            return Err(format!(
+                "`{CLIENT_ADDR}` is in the command of a debugger that talks over its standard streams: it would be passed as it is (`transport = \"socket\"`)"
+            ));
+        }
+    }
+    if debugger.command[0].contains(CLIENT_ADDR) {
+        return Err(format!("`{CLIENT_ADDR}` is an argument, not the program"));
     }
     if debugger.launch_keys.is_empty() {
         return Err(

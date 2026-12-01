@@ -51,6 +51,7 @@
 //! [debugger]
 //! extensions = ["go"]              # the files it debugs
 //! command = ["dlv", "dap"]         # the adapter; a program name, not a path
+//! transport = "stdio"              # or "socket": the adapter dials the editor (see Transport)
 //! launch_keys = ["mode", "program", "args", "cwd", "env"]   # the only keys of `launch` kept
 //!
 //! [[debugger.requires]]            # what the machine must have (optional, any number)
@@ -150,6 +151,26 @@ pub struct Manifest {
     pub actions: Vec<ActionDecl>,
 }
 
+/// How the editor talks to a debug adapter. Like [`Thread`] it has no `Unknown`: a transport this
+/// version does not know is refused, not guessed at (a program started with the wrong one would
+/// hang). Plugin API 1.16.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Transport {
+    /// On the adapter's standard input and output: the adapter is started and spoken to.
+    #[default]
+    Stdio,
+    /// Over a local socket the editor listens on: the adapter is started with the address in its
+    /// command ([`CLIENT_ADDR`]) and dials in, as delve does with `--client-addr`. For adapters
+    /// that are only a server.
+    Socket,
+}
+
+/// What a command of a [`Transport::Socket`] debugger has in the place of the address the adapter
+/// dials: `unix:<path>` of a socket in a folder only the user can use where the system has unix
+/// sockets, else `127.0.0.1:<port>`. Plugin API 1.16.
+pub const CLIENT_ADDR: &str = "${client_addr}";
+
 /// A debug adapter a plugin describes. The plugin never speaks the protocol to it (a plugin
 /// cannot write to the standard input of a process): the editor starts the program, keeps the
 /// session, the breakpoints and the Debug pane, and the plugin gives the launch settings.
@@ -159,6 +180,9 @@ pub struct Manifest {
 pub struct DebuggerDecl {
     /// The files it debugs, as extensions without the dot.
     pub extensions: Vec<String>,
+    /// How the editor talks to it; its standard input and output when left out.
+    #[serde(default)]
+    pub transport: Transport,
     /// The adapter as a command: the program, then its arguments. The program is a name with no
     /// path. When the plugin has [`assets`](Self::assets) it is the one the installer put in the
     /// plugin's folder; without them it is looked up in the `PATH`.

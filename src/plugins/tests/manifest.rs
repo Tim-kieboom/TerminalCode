@@ -607,3 +607,59 @@ fn an_asset_has_a_known_platform_a_plain_file_and_a_real_hash_and_is_there_once(
     );
     assert!(bad_debugger(&twice).contains("two assets"));
 }
+
+fn socket_debugger(command: &str, transport: &str) -> String {
+    manifest_text(&format!(
+        "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"go\"]\ncommand = {command}\n{transport}launch_keys = [\"program\"]\n"
+    ))
+}
+
+#[test]
+fn a_debugger_that_connects_over_a_socket_has_the_address_in_its_command() {
+    let text = socket_debugger(
+        "[\"dlv\", \"dap\", \"--client-addr\", \"${client_addr}\"]",
+        "transport = \"socket\"\n",
+    );
+
+    let debugger = read_text(&text).unwrap().manifest.debugger.unwrap();
+
+    assert_eq!(debugger.transport, crate::plugin_api::Transport::Socket);
+}
+
+#[test]
+fn the_address_may_be_part_of_an_argument() {
+    let text = socket_debugger(
+        "[\"dlv\", \"dap\", \"--client-addr=${client_addr}\"]",
+        "transport = \"socket\"\n",
+    );
+
+    assert!(read_text(&text).is_ok());
+}
+
+#[test]
+fn a_socket_debugger_without_the_address_or_with_it_twice_or_as_the_program_is_refused() {
+    for (command, expect) in [
+        ("[\"dlv\", \"dap\"]", "needs `${client_addr}`"),
+        (
+            "[\"dlv\", \"${client_addr}\", \"${client_addr}\"]",
+            "more than once",
+        ),
+        ("[\"${client_addr}\"]", "needs `${client_addr}`"),
+    ] {
+        let text = socket_debugger(command, "transport = \"socket\"\n");
+        let reason = bad_empty(&text);
+        assert!(reason.contains(expect), "{command}: {reason}");
+    }
+}
+
+#[test]
+fn the_address_in_the_command_of_a_stdio_debugger_would_be_passed_as_it_is_and_is_refused() {
+    let text = socket_debugger("[\"dlv\", \"dap\", \"${client_addr}\"]", "");
+
+    let reason = bad_empty(&text);
+
+    assert!(
+        reason.contains("talks over its standard streams"),
+        "{reason}"
+    );
+}

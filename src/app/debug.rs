@@ -429,6 +429,12 @@ impl App {
                 self.debug_send_breakpoints(active);
             }
             DapEvent::Stopped(stop) => self.debug_stopped(active, stop),
+            // What the adapter or the program printed (an adapter that builds the program says
+            // why a build failed here, one that starts it itself gives its output): it is shown in
+            // the tab of the session, where the user looks. Not what is only for the client.
+            DapEvent::Output(output) if output.category.as_deref() != Some("telemetry") => {
+                active.feeder.text(output.output.as_bytes());
+            }
             DapEvent::Continued(_) => {
                 let data = self.state.debug_mut();
                 data.forget_stop();

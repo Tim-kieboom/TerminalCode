@@ -44,6 +44,11 @@ impl StderrTail {
         Self { shared }
     }
 
+    /// Whether the adapter closed its standard error, which is what it does when it ends.
+    pub fn has_ended(&self) -> bool {
+        self.shared.ended.load(Ordering::SeqCst)
+    }
+
     /// The last lines, oldest first. When the adapter is gone its output is read a moment later
     /// than its end is seen, so this waits a short while for the end of it.
     pub fn lines(&self) -> Vec<String> {

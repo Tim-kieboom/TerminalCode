@@ -4,5 +4,6 @@ mod framing;
 mod message;
 mod real;
 mod session;
+mod socket;
 mod spawn;
 mod stderr;

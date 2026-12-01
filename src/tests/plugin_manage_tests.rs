@@ -974,3 +974,20 @@ fn a_plugin_whose_adapter_changes_is_asked_again_and_one_whose_adapter_does_not_
         "nothing was remembered of an adapter"
     );
 }
+
+#[test]
+fn a_debugger_that_dials_back_says_so_in_the_question() {
+    let manifest = "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"go\"]\ntransport = \"socket\"\ncommand = [\"dlv\", \"dap\", \"--client-addr\", \"${client_addr}\"]\nlaunch_keys = [\"mode\"]\n";
+    let rig = rig(manifest, saved_with(on(&[])));
+
+    let question = rig.question();
+
+    assert!(
+        question.contains("`dlv dap --client-addr ${client_addr}`"),
+        "{question}"
+    );
+    assert!(
+        question.contains("dials back to the editor on a local socket"),
+        "{question}"
+    );
+}

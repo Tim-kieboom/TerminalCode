@@ -570,6 +570,32 @@ fn a_launch_the_adapter_refuses_ends_the_session_with_its_words() {
 }
 
 #[test]
+fn what_the_adapter_says_with_an_output_event_is_in_the_tab_but_telemetry_is_not() {
+    let mut rig = debugging(|adapter, _root| {
+        adapter.answer_initialize(json!({}));
+        let (_launch, _) = adapter.expect_request("launch");
+        adapter.event(
+            "output",
+            json!({ "category": "stderr", "output": "Build Error: go build failed\n" }),
+        );
+        adapter.event("output", json!({ "output": "from the console\n" }));
+        adapter.event(
+            "output",
+            json!({ "category": "telemetry", "output": "do not show this\n" }),
+        );
+        while adapter.next().is_some() {}
+    });
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("what the adapter said", |rig| {
+        let tab = rig.tab_text();
+        tab.contains("Build Error: go build failed") && tab.contains("from the console")
+    });
+    assert!(!rig.tab_text().contains("do not show this"));
+}
+
+#[test]
 fn an_adapter_that_goes_away_ends_the_session() {
     let mut rig = debugging(|adapter, _root| {
         adapter.answer_initialize(json!({}));

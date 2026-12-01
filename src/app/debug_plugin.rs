@@ -29,7 +29,7 @@ use super::run::tab_wake;
 use crate::dap::Client;
 use crate::event::Event;
 use crate::launch::{ConfigId, RunConfig, What};
-use crate::plugin_api::{Capability, DebugConfig, DebugTarget, Requirement, ToPlugin};
+use crate::plugin_api::{Capability, DebugConfig, DebugTarget, Requirement, ToPlugin, Transport};
 use crate::plugins::BuildCommand;
 use crate::plugins::debugger::Settings;
 use crate::plugins::install::{ADAPTER_DIR, marker};
@@ -77,6 +77,8 @@ pub(super) struct Starting {
     state: String,
     /// The program and arguments of the adapter, whole.
     adapter: (String, Vec<String>),
+    /// How the adapter is spoken to.
+    transport: Transport,
     /// The id and the title of the terminal tab of the session.
     config: Option<RunConfig>,
     /// The run configuration as the plugin is told of it, when the session is for one.
@@ -232,6 +234,7 @@ impl App {
             since: Instant::now(),
             state: String::new(),
             adapter,
+            transport: debugger.transport,
             config: None,
             described,
             feeder: None,
@@ -412,7 +415,7 @@ impl App {
         );
         let adapter: Adapter = match self.debug.adapter.clone() {
             Some(adapter) => adapter,
-            None => Arc::new(move |wake| Client::spawn(&program, &args, wake)),
+            None => default_adapter(program, args, self.project_root(), starting.transport),
         };
         self.begin_session(
             config.id(),
@@ -596,6 +599,26 @@ fn adapter_command(installed: &Installed) -> Result<(String, Vec<String>), Strin
         ));
     }
     Ok((path.display().to_string(), args.to_vec()))
+}
+
+/// How an adapter that a plugin describes is started, in the project's folder (an adapter that
+/// builds the program, delve, builds it there; the editor's own folder is not the project's when
+/// it was started with a path): on its standard streams, or (for one that
+/// is only a server) by listening on a socket it dials in on, with the address in its arguments.
+fn default_adapter(
+    program: String,
+    args: Vec<String>,
+    folder: PathBuf,
+    transport: Transport,
+) -> Adapter {
+    match transport {
+        Transport::Stdio => {
+            Arc::new(move |wake| Client::spawn_in(&program, &args, Some(&folder), wake))
+        }
+        Transport::Socket => {
+            Arc::new(move |wake| Client::spawn_dialing_in(&program, &args, Some(&folder), wake))
+        }
+    }
 }
 
 /// The program `TRCODE_DEBUG_ADAPTER` names, when it is set.

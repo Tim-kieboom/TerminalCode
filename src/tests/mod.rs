@@ -67,6 +67,7 @@ mod plugin_search_tests;
 mod plugin_tests;
 mod quit_tests;
 mod real_debug_tests;
+mod real_go_debug_tests;
 mod real_markdown_tests;
 mod real_plugin_tests;
 mod real_python_debug_tests;

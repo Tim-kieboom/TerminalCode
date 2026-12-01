@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use super::{StepOutcome, adapter_command, override_adapter, run_step};
+use super::{StepOutcome, adapter_command, default_adapter, override_adapter, run_step};
 use crate::plugins::BuildCommand;
 use crate::plugins::index::Entry;
 use crate::plugins::install::{ADAPTER_DIR, MARKER_FILE, Marker, hex};
@@ -240,4 +240,80 @@ fn the_named_adapter_is_started_and_looked_for_in_place_of_the_one_of_the_manife
         requirements[1].command, "python3",
         "what is not the adapter stays"
     );
+}
+
+// --- how an adapter is started ---
+
+/// An adapter that dials the address it is given and answers `initialize`.
+const DIALING: &str = r#"
+import socket, sys, json
+address = sys.argv[1]
+s = socket.socket(socket.AF_UNIX)
+s.connect(address[5:])
+data = b""
+while b"\r\n\r\n" not in data:
+    data += s.recv(1)
+head, _, rest = data.partition(b"\r\n\r\n")
+length = int([h for h in head.split(b"\r\n") if h.lower().startswith(b"content-length")][0].split(b":")[1])
+body = rest
+while len(body) < length:
+    body += s.recv(length - len(body))
+request = json.loads(body)
+reply = json.dumps({"seq": 1, "type": "response", "request_seq": request["seq"], "success": True,
+                    "command": request["command"], "body": {}}).encode()
+s.sendall(b"Content-Length: " + str(len(reply)).encode() + b"\r\n\r\n" + reply)
+import time; time.sleep(30)
+"#;
+
+#[test]
+fn the_address_constant_of_the_client_is_the_one_of_the_manifest() {
+    assert_eq!(crate::dap::CLIENT_ADDR, crate::plugin_api::CLIENT_ADDR);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_adapter_with_a_socket_transport_is_given_the_address_and_dials_in() {
+    let python_is_there = std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !python_is_there {
+        return;
+    }
+    let adapter = default_adapter(
+        "python3".to_owned(),
+        vec![
+            "-c".to_owned(),
+            DIALING.to_owned(),
+            crate::dap::CLIENT_ADDR.to_owned(),
+        ],
+        std::env::temp_dir(),
+        crate::plugin_api::Transport::Socket,
+    );
+
+    let client = adapter(Box::new(|| {})).unwrap();
+    let answered = client
+        .initialize(&crate::dap::InitializeArguments::new("test"))
+        .unwrap()
+        .wait(Duration::from_secs(20));
+
+    assert!(answered.is_ok(), "{answered:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_adapter_with_the_standard_streams_is_started_as_it_was_and_is_not_given_an_address() {
+    let adapter = default_adapter(
+        "sh".to_owned(),
+        vec!["-c".to_owned(), "exit 0".to_owned()],
+        std::env::temp_dir(),
+        crate::plugin_api::Transport::Stdio,
+    );
+
+    let client = adapter(Box::new(|| {})).unwrap();
+
+    assert!(matches!(
+        client.wait_update(Duration::from_secs(20)),
+        Some(crate::dap::Update::Closed(_))
+    ));
 }

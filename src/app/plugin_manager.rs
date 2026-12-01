@@ -180,8 +180,14 @@ pub(super) fn extra_asks(installed: &Installed) -> Vec<String> {
                     .join(", ")
             ),
         };
+        let talks = match debugger.transport {
+            crate::plugin_api::Transport::Stdio => "",
+            crate::plugin_api::Transport::Socket => {
+                " (it dials back to the editor on a local socket only you can reach)"
+            }
+        };
         asks.push(format!(
-            "debug files ending in {} by starting `{}`, {origin}, and may keep only these launch settings: {}",
+            "debug files ending in {} by starting `{}`, {origin}{talks}, and may keep only these launch settings: {}",
             files.join(", "),
             shown_adapter(installed),
             debugger.launch_keys.join(", ")
