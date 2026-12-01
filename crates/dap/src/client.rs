@@ -16,6 +16,8 @@
 
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -24,8 +26,13 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::DapError;
+
+/// What a command has in the place of the address the adapter dials (plugin API: `CLIENT_ADDR`).
+pub const CLIENT_ADDR: &str = "${client_addr}";
 use crate::connection::{Connection, Incoming, PendingReply};
 use crate::message::Rejection;
+use crate::socket;
+use crate::stderr::StderrTail;
 use crate::types::*;
 
 /// Something the adapter did that is for the editor.
@@ -47,6 +54,12 @@ pub struct Client {
     connection: Connection,
     incoming: Receiver<Incoming>,
     process: Option<Child>,
+    /// What the adapter said on its standard error; only for one that [`Client::spawn`] started.
+    stderr: Option<StderrTail>,
+    /// Set when the client is dropped, so that a wait for the adapter to dial in ends.
+    abandoned: Arc<AtomicBool>,
+    /// The private folder of the socket an adapter dials in on, removed with the client.
+    socket_folder: Option<std::path::PathBuf>,
 }
 
 impl Client {
@@ -62,16 +75,32 @@ impl Client {
             connection,
             incoming,
             process: None,
+            stderr: None,
+            abandoned: Arc::new(AtomicBool::new(false)),
+            socket_folder: None,
         }
     }
 
     /// Starts the adapter `program` with `args` and talks to it over its standard input and
-    /// output. What it writes to its standard error is dropped, unless `TRCODE_DEBUG_LOG` names a
-    /// file: then that file gets everything sent and received (`>>` and `<<`) and the adapter's
-    /// standard error, to find out why an adapter does not do what it should.
+    /// output. The last lines it writes to its standard error are kept ([`Client::stderr_tail`]),
+    /// and when `TRCODE_DEBUG_LOG` names a file that file gets everything sent and received (`>>`
+    /// and `<<`) and all of the adapter's standard error, to find out why an adapter does not do
+    /// what it should.
     pub fn spawn(
         program: &str,
         args: &[String],
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self, DapError> {
+        Self::spawn_in(program, args, None, wake)
+    }
+
+    /// [`Client::spawn`] with the folder the adapter runs in (the editor's own when none): an
+    /// adapter that builds the program itself (delve) builds it there, and takes the paths it is
+    /// given as relative to it.
+    pub fn spawn_in(
+        program: &str,
+        args: &[String],
+        folder: Option<&std::path::Path>,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, DapError> {
         let spawn_error = |source| DapError::Spawn {
@@ -85,18 +114,18 @@ impl Client {
                 .open(path)
                 .ok()
         });
-        let stderr = log
-            .as_ref()
-            .and_then(|file| file.try_clone().ok())
-            .map_or_else(Stdio::null, Stdio::from);
         // An adapter found by name tells the launcher it asks for as its own name, which is then
         // taken for a file of the project's folder: it is started by its whole path.
         let found = find_program(program);
-        let mut child = Command::new(&found)
-            .args(args)
+        let mut command = Command::new(&found);
+        command.args(args);
+        if let Some(folder) = folder {
+            command.current_dir(folder);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(stderr)
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(spawn_error)?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
@@ -105,6 +134,7 @@ impl Client {
                 "no pipes to the adapter",
             )));
         };
+        let log_for_stderr = log.as_ref().and_then(|file| file.try_clone().ok());
         let mut client = match log {
             Some(file) => {
                 let reader = Tee::new(stdout, file.try_clone().ok(), "<<");
@@ -113,7 +143,144 @@ impl Client {
             }
             None => Self::new(stdout, stdin, wake),
         };
+        client.stderr = child
+            .stderr
+            .take()
+            .map(|source| StderrTail::start(source, log_for_stderr));
         client.process = Some(child);
+        Ok(client)
+    }
+
+    /// The last lines the adapter wrote to its standard error (oldest first), for saying why it
+    /// went away. Empty for a client that was not started by [`Client::spawn`], or an adapter
+    /// that said nothing.
+    pub fn stderr_tail(&self) -> Vec<String> {
+        self.stderr
+            .as_ref()
+            .map(StderrTail::lines)
+            .unwrap_or_default()
+    }
+
+    /// Starts an adapter that is only a server and dials in: `args` has the word that holds
+    /// [`CLIENT_ADDR`], which is given the address the editor listens on (see the `socket` module:
+    /// a unix socket in a private folder where there are any, else a loopback port). The adapter
+    /// is spoken to over that connection, and what it says on its standard error is kept as for
+    /// [`Client::spawn`]. Nothing waits for it to connect: requests are queued until it has, and
+    /// an adapter that does not connect in 30 seconds (or ends first) closes the session.
+    pub fn spawn_dialing(
+        program: &str,
+        args: &[String],
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self, DapError> {
+        Self::spawn_dialing_in(program, args, None, wake)
+    }
+
+    /// [`Client::spawn_dialing`] with the folder the adapter runs in (see [`Client::spawn_in`]).
+    pub fn spawn_dialing_in(
+        program: &str,
+        args: &[String],
+        folder: Option<&std::path::Path>,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self, DapError> {
+        Self::spawn_dialing_core(
+            program,
+            args,
+            folder,
+            wake,
+            (socket::Kind::preferred(), &socket::base_folder()),
+            socket::PATIENCE,
+        )
+    }
+
+    /// [`Client::spawn_dialing`] with the kind of socket, for tests.
+    #[cfg(test)]
+    pub(crate) fn spawn_dialing_with(
+        program: &str,
+        args: &[String],
+        wake: impl Fn() + Send + 'static,
+        kind: socket::Kind,
+        patience: Duration,
+    ) -> Result<Self, DapError> {
+        Self::spawn_dialing_core(
+            program,
+            args,
+            None,
+            wake,
+            (kind, &socket::base_folder()),
+            patience,
+        )
+    }
+
+    /// [`Client::spawn_dialing_in`] with the kind of socket, and the folder a unix one is made in.
+    pub(crate) fn spawn_dialing_core(
+        program: &str,
+        args: &[String],
+        folder: Option<&std::path::Path>,
+        wake: impl Fn() + Send + 'static,
+        (kind, base): (socket::Kind, &std::path::Path),
+        patience: Duration,
+    ) -> Result<Self, DapError> {
+        let spawn_error = |source| DapError::Spawn {
+            program: program.to_owned(),
+            source,
+        };
+        let listening = socket::Listening::new_in(kind, base).map_err(spawn_error)?;
+        let address = listening.address().to_owned();
+        let socket_folder = listening.folder();
+        let args: Vec<String> = args
+            .iter()
+            .map(|arg| arg.replace(CLIENT_ADDR, &address))
+            .collect();
+        let log = std::env::var_os("TRCODE_DEBUG_LOG").and_then(|path| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .ok()
+        });
+        let found = find_program(program);
+        let mut command = Command::new(&found);
+        command.args(&args);
+        if let Some(folder) = folder {
+            command.current_dir(folder);
+        }
+        let spawned = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn();
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(error) => {
+                if let Some(socket_folder) = &socket_folder {
+                    let _ = std::fs::remove_dir_all(socket_folder);
+                }
+                return Err(spawn_error(error));
+            }
+        };
+        let stderr = child
+            .stderr
+            .take()
+            .map(|source| StderrTail::start(source, log.as_ref().and_then(|f| f.try_clone().ok())));
+        let abandoned = Arc::new(AtomicBool::new(false));
+        let gone = stderr.clone();
+        let slot =
+            socket::accept_in_background(listening, patience, Arc::clone(&abandoned), move || {
+                gone.as_ref().is_some_and(StderrTail::has_ended)
+            });
+        let (reader, writer) = socket::late(&slot);
+        let mut client = match log {
+            Some(file) => Self::new(
+                Tee::new(reader, file.try_clone().ok(), "<<"),
+                Tee::new(writer, Some(file), ">>"),
+                wake,
+            ),
+            None => Self::new(reader, writer, wake),
+        };
+        client.stderr = stderr;
+        client.process = Some(child);
+        client.abandoned = abandoned;
+        client.socket_folder = socket_folder;
         Ok(client)
     }
 
@@ -303,6 +470,10 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
+        self.abandoned.store(true, Ordering::SeqCst);
+        if let Some(folder) = self.socket_folder.take() {
+            let _ = std::fs::remove_dir_all(folder);
+        }
         // The connection is dropped after this, which closes the adapter's input; an adapter
         // that does not leave by itself is ended.
         if let Some(mut child) = self.process.take() {

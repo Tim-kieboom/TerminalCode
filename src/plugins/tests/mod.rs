@@ -1,4 +1,7 @@
+pub mod bundled;
+pub mod bundled_rust_debug;
 pub mod calls;
+pub mod debugger;
 pub mod exec;
 pub mod index;
 pub mod install;
@@ -6,6 +9,9 @@ pub mod instance;
 pub mod manifest;
 pub mod menu;
 pub mod popup;
+pub mod real_go_debug;
+pub mod real_python_debug;
+pub mod requires;
 pub mod runs;
 pub mod search;
 pub mod tags;

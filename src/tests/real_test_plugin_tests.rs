@@ -576,6 +576,7 @@ fn rust_rig() -> Rig {
                     .collect(),
                 own_thread: installed.manifest.thread == crate::plugins::Thread::Own,
                 file_types: Vec::new(),
+                adapter: String::new(),
                 place: None,
             },
         );

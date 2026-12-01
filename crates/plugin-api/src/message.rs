@@ -163,6 +163,35 @@ pub enum ToPlugin {
     Done { request: u64 },
     /// The request `request` was not done.
     Refused { request: u64, reason: Refusal },
+    /// The user starts the debugger on the file `file` (a path from the root of the project,
+    /// with `/`; empty for a buffer with no file), and the editor asks the plugin that is the
+    /// debugger of that kind of file (needs [`Capability::DebugAdapter`]) what to build first.
+    /// The answer is [`FromPlugin::DebugBuild`], or [`FromPlugin::DebugFailed`] when there is
+    /// nothing to debug. The first of two calls: the plugin keeps nothing between them, whatever
+    /// it needs later it puts in `state` of its answer. `root` is the whole path of the project's
+    /// folder (the adapter wants whole paths: `program`, `cwd`), and `config` the run
+    /// configuration the user has chosen (the Run picker, `.trcode/launch.toml`) when it is a
+    /// program the editor knows how to describe, so the plugin builds what the user chose and
+    /// not only what the file in front is. Plugin API 1.16.
+    DebugPrepare {
+        request: u64,
+        file: String,
+        #[serde(default)]
+        root: String,
+        /// The system and the processor the editor runs on, as `linux-x86_64` (see
+        /// [`crate::platform`]): a plugin built for WebAssembly cannot tell, and a program is
+        /// named differently on Windows.
+        #[serde(default)]
+        platform: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<Box<DebugConfig>>,
+    },
+    /// The program is ready (the build the plugin asked for ended well, or it asked for none):
+    /// `state` is what the plugin put in [`FromPlugin::DebugBuild`]. The answer is
+    /// [`FromPlugin::DebugSettings`], the settings the adapter is started with, or
+    /// [`FromPlugin::DebugFailed`]. Not sent when the build failed or the user stopped the
+    /// session: the plugin is not told, since it keeps nothing. Plugin API 1.16.
+    DebugLaunch { request: u64, state: String },
     /// A kind of message a later version of the editor sends.
     #[serde(other)]
     Unknown,
@@ -344,9 +373,132 @@ pub enum FromPlugin {
         #[serde(default)]
         cwd: String,
     },
+    /// The answer to [`ToPlugin::DebugPrepare`] (needs [`Capability::DebugAdapter`]): the
+    /// `build` to run first, or none when the program needs no build. The editor runs the build
+    /// in its terminal tab, where the user watches it, and its problems go to the Errors view,
+    /// as for Run; it must be a command the manifest's `run` allows (so the plugin needs
+    /// [`Capability::ProcessRun`] too: [`Refusal::NotAllowed`] otherwise), in a folder the user
+    /// trusts ([`Refusal::Untrusted`]). When it ends well the plugin is sent
+    /// [`ToPlugin::DebugLaunch`] with `state` handed back as it was; when it fails the session
+    /// ends there. Plugin API 1.16.
+    DebugBuild {
+        request: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        build: Option<DebugBuildStep>,
+        #[serde(default)]
+        state: String,
+    },
+    /// The answer to [`ToPlugin::DebugLaunch`] (needs [`Capability::DebugAdapter`]): the
+    /// settings the adapter is started with (`launch` of the Debug Adapter Protocol), as the text
+    /// of a JSON object. The editor keeps only the keys of the manifest's `launch_keys` and drops
+    /// the others, saying so to the user; text that is not a JSON object is
+    /// [`Refusal::BadArgument`]. Plugin API 1.16.
+    DebugSettings { request: u64, settings: String },
+    /// The plugin cannot start a debug session (needs [`Capability::DebugAdapter`]): the answer to
+    /// [`ToPlugin::DebugPrepare`] or [`ToPlugin::DebugLaunch`] when there is nothing to debug
+    /// (no `go.mod`, a file that is not a program). `message` is shown to the user. Plugin API
+    /// 1.16.
+    DebugFailed { request: u64, message: String },
     /// A kind of message a later version of the plugin API has.
     #[serde(other)]
     Unknown,
+}
+
+/// The run configuration a debugger plugin is told of ([`ToPlugin::DebugPrepare`]): what to
+/// start, with the arguments, variables and folder the user gave it, the placeholders
+/// (`${file}`, `${workspaceFolder}`) filled in. Plugin API 1.16.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DebugConfig {
+    /// What the run list calls it.
+    pub name: String,
+    /// The cargo target it starts, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<DebugTarget>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Variables as `NAME=value`.
+    #[serde(default)]
+    pub env: Vec<String>,
+    /// The folder the program runs in, as a whole path.
+    #[serde(default)]
+    pub cwd: String,
+    /// Whether it is built in release mode.
+    #[serde(default)]
+    pub release: bool,
+}
+
+impl DebugConfig {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            target: None,
+            args: Vec::new(),
+            env: Vec::new(),
+            cwd: String::new(),
+            release: false,
+        }
+    }
+}
+
+/// A cargo target: a binary or an example of a package. Plugin API 1.16.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DebugTarget {
+    /// `bin` or `example`.
+    pub kind: String,
+    pub name: String,
+    pub package: String,
+    /// The `Cargo.toml` of the package, as a whole path.
+    pub manifest: String,
+    /// The features cargo will not build it without.
+    #[serde(default)]
+    pub features: Vec<String>,
+    /// Where cargo puts what it builds, as a whole path (empty when the editor does not know).
+    #[serde(default)]
+    pub directory: String,
+}
+
+impl DebugTarget {
+    pub fn new(
+        kind: impl Into<String>,
+        name: impl Into<String>,
+        package: impl Into<String>,
+        manifest: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind: kind.into(),
+            name: name.into(),
+            package: package.into(),
+            manifest: manifest.into(),
+            features: Vec::new(),
+            directory: String::new(),
+        }
+    }
+}
+
+/// A command a debugger plugin has the editor run before the debugger starts
+/// ([`FromPlugin::DebugBuild`]): `program` is a name looked up on `PATH`, `args` its arguments,
+/// run with no shell in `cwd`, a folder of the project as a path from its root with `/` (the
+/// root when empty; no `..`). Plugin API 1.16.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DebugBuildStep {
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub cwd: String,
+}
+
+impl DebugBuildStep {
+    pub fn new(program: impl Into<String>, args: Vec<String>, cwd: impl Into<String>) -> Self {
+        Self {
+            program: program.into(),
+            args,
+            cwd: cwd.into(),
+        }
+    }
 }
 
 /// An item of a menu a plugin shows ([`FromPlugin::Menu`]).
@@ -694,6 +846,11 @@ pub enum Capability {
     /// trusts. Plugin API 1.11.
     #[serde(rename = "debug.start")]
     DebugStart,
+    /// Be the debugger of the languages its manifest's `[debugger]` names: the editor starts
+    /// the adapter it describes, with the launch settings the plugin gives, in a folder the
+    /// user trusts. Plugin API 1.16.
+    #[serde(rename = "debug.adapter")]
+    DebugAdapter,
     /// A capability a later version of the plugin API has.
     #[serde(other)]
     Unknown,
@@ -701,7 +858,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability this version has.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::GitRead,
         Self::GitWrite,
         Self::EditorOpen,
@@ -711,6 +868,7 @@ impl Capability {
         Self::PluginServe,
         Self::ProcessRun,
         Self::DebugStart,
+        Self::DebugAdapter,
     ];
 
     /// The name a manifest writes it by.
@@ -725,6 +883,7 @@ impl Capability {
             Self::PluginServe => "plugin.serve",
             Self::ProcessRun => "process.run",
             Self::DebugStart => "debug.start",
+            Self::DebugAdapter => "debug.adapter",
             Self::Unknown => "unknown",
         }
     }

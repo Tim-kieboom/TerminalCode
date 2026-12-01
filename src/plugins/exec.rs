@@ -27,14 +27,14 @@ const FLUSH_AT: usize = 16 * 1024;
 
 /// What to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Spec {
+pub(crate) struct Spec {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: PathBuf,
 }
 
 /// Where the output and the end of a command go.
-pub(super) trait Sink: Send + Sync + 'static {
+pub(crate) trait Sink: Send + Sync + 'static {
     fn output(&self, stream: RunStream, text: String);
     fn done(&self, code: Option<i32>, cancelled: bool, truncated: bool);
 }
@@ -45,13 +45,13 @@ const LOST: u8 = 2;
 
 /// How a running command is stopped.
 #[derive(Debug, Default)]
-pub(super) struct Control {
+pub(crate) struct Control {
     stop: AtomicU8,
 }
 
 impl Control {
     /// Stops the command; it ends with [`Sink::done`] saying it was cancelled.
-    pub(super) fn cancel(&self) {
+    pub(crate) fn cancel(&self) {
         let _ = self
             .stop
             .compare_exchange(RUNNING, CANCELLED, Ordering::SeqCst, Ordering::SeqCst);
@@ -76,7 +76,7 @@ impl Control {
 /// Starts the command, which `control` can stop from now on. An error is the command
 /// not starting (no such program, no such folder); after `Ok` the sink hears of
 /// everything.
-pub(super) fn start(spec: Spec, sink: Arc<dyn Sink>, control: Arc<Control>) -> io::Result<()> {
+pub(crate) fn start(spec: Spec, sink: Arc<dyn Sink>, control: Arc<Control>) -> io::Result<()> {
     let (started, outcome) = mpsc::channel();
     thread::Builder::new()
         .name("plugin command".into())

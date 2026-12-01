@@ -15,6 +15,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use super::calls::{Calls, Outgoing};
+use super::debugger::{Debuggers, Settings};
 use super::exec::{self, Control, Sink};
 use super::git_view::Sections;
 use super::instance::{Compiled, Delivered, Failure, Instance};
@@ -24,8 +25,8 @@ use super::view::node_of;
 use super::{CALLBACK_FUEL, FUEL_PER_BYTE, OWNED_FUEL_CEILING, Thread};
 use crate::git::Status;
 use crate::plugin_api::{
-    Capability, FromPlugin, GitSection, MAX_MENU_ITEMS, MAX_POPUP_TEXT, Refusal, RunPattern,
-    RunStream, ToPlugin, WireMenuItem,
+    Capability, DebugBuildStep, FromPlugin, GitSection, MAX_MENU_ITEMS, MAX_POPUP_TEXT, Refusal,
+    RunPattern, RunStream, ToPlugin, WireMenuItem,
 };
 use crate::ui::view::ViewNode;
 
@@ -85,6 +86,29 @@ pub(crate) enum Notice {
         /// The folder the program runs in, whole.
         cwd: PathBuf,
     },
+    /// The debugger of a file said what to build first (the answer to
+    /// `ToPlugin::DebugPrepare`): `build` is a command that the plugin's manifest allows, in a
+    /// folder that is trusted, or none. The app runs it, then asks the plugin to launch with
+    /// `state` handed back.
+    DebugBuild {
+        plugin: Box<str>,
+        request: u64,
+        build: Option<BuildCommand>,
+        state: String,
+    },
+    /// The debugger gave the settings to start the adapter with (the answer to
+    /// `ToPlugin::DebugLaunch`), already kept to the keys its manifest lists.
+    DebugSettings {
+        plugin: Box<str>,
+        request: u64,
+        settings: Settings,
+    },
+    /// The debugger cannot start a session; `message` is for the user.
+    DebugFailed {
+        plugin: Box<str>,
+        request: u64,
+        message: String,
+    },
     /// A plugin with the capability asked to open a file. The app opens it and
     /// answers the plugin with [`Runtime::send`].
     OpenFile {
@@ -109,6 +133,14 @@ pub(crate) enum Notice {
         request: u64,
         op: WriteOp,
     },
+}
+
+/// The build a debugger asked for, as the editor runs it: with the folder whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BuildCommand {
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
 }
 
 enum Command {
@@ -145,6 +177,8 @@ struct Routes {
     calls: Mutex<Calls>,
     /// What plugins that run commands may run, and what runs.
     runs: Mutex<Runs>,
+    /// The plugins that are the debugger of some files, and what settings each may give.
+    debuggers: Mutex<Debuggers>,
 }
 
 impl Routes {
@@ -154,6 +188,7 @@ impl Routes {
             owned: Mutex::new(HashMap::new()),
             calls: Mutex::new(Calls::default()),
             runs: Mutex::new(Runs::default()),
+            debuggers: Mutex::new(Debuggers::default()),
         }
     }
 
@@ -207,6 +242,7 @@ impl Routes {
         let told = self.calls().remove(plugin);
         self.deliver(told);
         self.runs().forget(plugin);
+        self.debuggers().forget(plugin);
     }
 
     /// `plugin` starts again from nothing: its calls end, and the others are told.
@@ -237,6 +273,10 @@ impl Routes {
 
     fn runs(&self) -> std::sync::MutexGuard<'_, Runs> {
         self.runs.lock().expect("the lock is not poisoned")
+    }
+
+    fn debuggers(&self) -> std::sync::MutexGuard<'_, Debuggers> {
+        self.debuggers.lock().expect("the lock is not poisoned")
     }
 
     /// Runs a command for `plugin` if it may: the output and the end come to it as
@@ -468,6 +508,12 @@ impl Runtime {
                 plugin: plugin.into(),
             });
         }
+    }
+
+    /// `plugin` is the debugger of some files, and may give the adapter settings with the keys
+    /// `launch_keys` (call it after loading the plugin; unloading it forgets this).
+    pub(crate) fn set_debugger(&self, plugin: &str, launch_keys: Vec<String>) {
+        self.routes.debuggers().allow(plugin, launch_keys);
     }
 
     /// The folder commands run in (the project's) and whether the user trusts it. A plugin
@@ -802,6 +848,9 @@ impl Host {
                     | FromPlugin::Run { .. }
                     | FromPlugin::RunCancel { .. }
                     | FromPlugin::Debug { .. }
+                    | FromPlugin::DebugBuild { .. }
+                    | FromPlugin::DebugSettings { .. }
+                    | FromPlugin::DebugFailed { .. }
             ) {
                 self.route(plugin, grants, request);
                 continue;
@@ -874,6 +923,24 @@ impl Host {
                 routes.reply(plugin, &to, request, payload, last);
             }
             FromPlugin::CallCancel { request } => routes.cancel(plugin, request),
+            FromPlugin::DebugBuild {
+                request,
+                build,
+                state,
+            } => self.debug_built(&routes, plugin, grants, (request, build, state)),
+            FromPlugin::DebugSettings { request, settings } => {
+                self.debug_settings(&routes, plugin, grants, request, &settings);
+            }
+            FromPlugin::DebugFailed { request, message } => {
+                match self.is_debugger(&routes, plugin, grants) {
+                    true => (self.notify)(Notice::DebugFailed {
+                        plugin: plugin.into(),
+                        request,
+                        message,
+                    }),
+                    false => self.refuse_debugger(plugin, request),
+                }
+            }
             FromPlugin::Debug {
                 request,
                 program,
@@ -899,6 +966,96 @@ impl Host {
                 routes.cancel_run(plugin, request);
             }
             _ => {}
+        }
+    }
+
+    /// Whether `plugin` is the debugger of some files: it has `debug.adapter` and the editor
+    /// was told its manifest describes a debugger.
+    fn is_debugger(&self, routes: &Routes, plugin: &str, grants: &HashSet<Capability>) -> bool {
+        grants.contains(&Capability::DebugAdapter) && routes.debuggers().is_debugger(plugin)
+    }
+
+    /// What a plugin that is not a debugger is told when it acts as one.
+    fn refuse_debugger(&mut self, plugin: &str, request: u64) {
+        let denied = Refusal::Denied {
+            capability: Capability::DebugAdapter,
+        };
+        self.queue.push_back(Command::Send {
+            plugin: plugin.into(),
+            message: refusal(request, denied),
+        });
+    }
+
+    /// The build a debugger wants before its program is debugged: a command has to be one the
+    /// plugin may run, in a folder that is trusted, as if the plugin ran it itself.
+    fn debug_built(
+        &mut self,
+        routes: &Arc<Routes>,
+        plugin: &str,
+        grants: &HashSet<Capability>,
+        (request, build, state): (u64, Option<DebugBuildStep>, String),
+    ) {
+        if !self.is_debugger(routes, plugin, grants) {
+            self.refuse_debugger(plugin, request);
+            return;
+        }
+        let checked = match build {
+            None => Ok(None),
+            Some(step) => routes
+                .runs()
+                .check_build(plugin, step.program, step.args, &step.cwd)
+                .map(|spec| {
+                    Some(BuildCommand {
+                        program: spec.program,
+                        args: spec.args,
+                        cwd: spec.cwd,
+                    })
+                }),
+        };
+        match checked {
+            Ok(build) => (self.notify)(Notice::DebugBuild {
+                plugin: plugin.into(),
+                request,
+                build,
+                state,
+            }),
+            Err(reason) => {
+                if reason == Refusal::Untrusted {
+                    (self.notify)(Notice::NeedsTrust {
+                        plugin: plugin.into(),
+                    });
+                }
+                self.queue.push_back(Command::Send {
+                    plugin: plugin.into(),
+                    message: refusal(request, reason),
+                });
+            }
+        }
+    }
+
+    /// The settings a debugger gives the adapter, kept to the keys it may give.
+    fn debug_settings(
+        &mut self,
+        routes: &Arc<Routes>,
+        plugin: &str,
+        grants: &HashSet<Capability>,
+        request: u64,
+        text: &str,
+    ) {
+        if !self.is_debugger(routes, plugin, grants) {
+            self.refuse_debugger(plugin, request);
+            return;
+        }
+        match routes.debuggers().keep(plugin, text) {
+            Ok(settings) => (self.notify)(Notice::DebugSettings {
+                plugin: plugin.into(),
+                request,
+                settings,
+            }),
+            Err(reason) => self.queue.push_back(Command::Send {
+                plugin: plugin.into(),
+                message: refusal(request, reason),
+            }),
         }
     }
 

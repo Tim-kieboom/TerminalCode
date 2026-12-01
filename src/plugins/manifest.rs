@@ -6,7 +6,10 @@ use std::path::{Component, Path, PathBuf};
 
 use thiserror::Error;
 
-use crate::plugin_api::{Abi, AbiError, Capability, LanguageDecl, Manifest, RunPattern, parse_all};
+use crate::plugin_api::{
+    Abi, AbiError, CLIENT_ADDR, Capability, DebuggerDecl, LanguageDecl, Manifest, RunPattern,
+    Transport, parse_all, platform,
+};
 
 /// The manifest's name in a plugin's folder.
 pub(crate) const MANIFEST_FILE: &str = "manifest.toml";
@@ -51,6 +54,14 @@ pub(crate) enum ManifestError {
     CommandsWithoutCapability,
     #[error("`{pattern}` in `run` is not a command pattern: {reason}")]
     BadRunPattern { pattern: String, reason: String },
+    #[error("it asks for `debug.adapter` and has no `[debugger]`")]
+    DebuggerWithoutDescription,
+    #[error("it has a `[debugger]` without asking for `debug.adapter`")]
+    DebuggerWithoutCapability,
+    #[error("its `[debugger]` needs a module (`wasm`): the module says how to start a program")]
+    DebuggerWithoutModule,
+    #[error("its `[debugger]` is not good: {0}")]
+    BadDebugger(String),
     #[error("its module cannot be read: {0}")]
     ModuleUnreadable(String),
     #[error("its module is not the one that was installed, so it is not run: {0}")]
@@ -67,6 +78,9 @@ pub(crate) struct Installed {
     pub capabilities: Vec<Capability>,
     /// The commands it may run (`process.run`), as the manifest lists them.
     pub run: Vec<RunPattern>,
+    /// The module, for a plugin that is part of the editor (see `bundled.rs`): it has no folder
+    /// to read it from.
+    pub bundled: Option<&'static [u8]>,
 }
 
 impl Installed {
@@ -80,8 +94,11 @@ impl Installed {
         super::tags::known(&self.manifest.tags)
     }
 
-    /// The module, read from the plugin's folder.
+    /// The module: the editor's own for a bundled plugin, else read from the plugin's folder.
     pub(crate) fn module(&self) -> Result<Vec<u8>, ManifestError> {
+        if let Some(module) = self.bundled {
+            return Ok(module.to_vec());
+        }
         let path = self.dir.join(self.manifest.module_file());
         let unreadable = |error: std::io::Error| ManifestError::ModuleUnreadable(error.to_string());
         let size = fs::metadata(&path).map_err(unreadable)?.len();
@@ -149,19 +166,44 @@ pub(crate) fn scan(plugins_dir: &Path, host: Host<'_>) -> Vec<Found> {
 pub(crate) fn read(dir: &Path, host: Host<'_>) -> Result<Installed, ManifestError> {
     let text = fs::read_to_string(dir.join(MANIFEST_FILE))
         .map_err(|error| ManifestError::Unreadable(error.to_string()))?;
+    read_text(&text, dir, host, None)
+}
+
+/// A plugin that is part of the editor: its manifest judged as one in a folder called as it is,
+/// and its module the editor's own.
+pub(crate) fn read_bundled(
+    manifest: &str,
+    module: &'static [u8],
+    plugins_dir: &Path,
+    host: Host<'_>,
+) -> Result<Installed, ManifestError> {
+    let id = toml::from_str::<Manifest>(manifest)
+        .map_err(|error| ManifestError::Invalid(error.to_string()))?
+        .id;
+    read_text(manifest, &plugins_dir.join(id), host, Some(module))
+}
+
+fn read_text(
+    text: &str,
+    dir: &Path,
+    host: Host<'_>,
+    bundled: Option<&'static [u8]>,
+) -> Result<Installed, ManifestError> {
     let mut manifest: Manifest =
-        toml::from_str(&text).map_err(|error| ManifestError::Invalid(error.to_string()))?;
+        toml::from_str(text).map_err(|error| ManifestError::Invalid(error.to_string()))?;
     // A language has no code, so no pane to place.
     if manifest.wasm.is_empty() && manifest.language.is_some() {
         manifest.view = false;
     }
     let capabilities = judge(&manifest, dir, host)?;
     let run = judge_run(&manifest, &capabilities)?;
+    judge_debugger(&manifest, &capabilities)?;
     Ok(Installed {
         dir: dir.to_path_buf(),
         manifest,
         capabilities,
         run,
+        bundled,
     })
 }
 
@@ -301,6 +343,198 @@ fn judge_run(
         }
     }
     parse_all(&manifest.run).map_err(|error| ManifestError::Invalid(error.to_string()))
+}
+
+/// The debug adapter a manifest describes: only a plugin that asks for `debug.adapter` has one
+/// (and it must, so the question to the user is never about a capability that does nothing),
+/// and it must say what the editor needs to start it and to keep what a plugin gives it in line.
+fn judge_debugger(manifest: &Manifest, capabilities: &[Capability]) -> Result<(), ManifestError> {
+    let asks = capabilities.contains(&Capability::DebugAdapter);
+    let Some(debugger) = &manifest.debugger else {
+        return match asks {
+            true => Err(ManifestError::DebuggerWithoutDescription),
+            false => Ok(()),
+        };
+    };
+    if !asks {
+        return Err(ManifestError::DebuggerWithoutCapability);
+    }
+    if manifest.wasm.is_empty() {
+        return Err(ManifestError::DebuggerWithoutModule);
+    }
+    check_debugger(debugger).map_err(ManifestError::BadDebugger)
+}
+
+/// Whether `command` can be the adapter: a program name (no path) and its arguments, with the
+/// address of a socket adapter in one of them and nowhere else. `what` names it in the reasons.
+fn check_command(command: &[String], transport: Transport, what: &str) -> Result<(), String> {
+    let Some(program) = command.first() else {
+        return Err(format!(
+            "{what} is empty: it is the adapter and its arguments"
+        ));
+    };
+    if !is_program(program) {
+        return Err(format!(
+            "{what}: `{program}` is not a program name: a name with no path, such as `lldb-dap`"
+        ));
+    }
+    if command.iter().any(String::is_empty) {
+        return Err(format!("{what} has an empty word"));
+    }
+    // A socket adapter is told where to dial, and nothing else is: a placeholder with nothing to
+    // fill it would be passed to the adapter as it is.
+    let addresses = command
+        .iter()
+        .skip(1)
+        .filter(|word| word.contains(CLIENT_ADDR))
+        .count();
+    match (transport, addresses) {
+        (Transport::Socket, 0) => {
+            return Err(format!(
+                "{what}: a debugger that connects over a socket needs `{CLIENT_ADDR}` in its command, in the place of the address it dials"
+            ));
+        }
+        (Transport::Socket, 1) | (Transport::Stdio, 0) => {}
+        (Transport::Socket, _) => {
+            return Err(format!(
+                "{what}: `{CLIENT_ADDR}` is in the command more than once"
+            ));
+        }
+        (Transport::Stdio, _) => {
+            return Err(format!(
+                "{what}: `{CLIENT_ADDR}` is in the command of a debugger that talks over its standard streams: it would be passed as it is (`transport = \"socket\"`)"
+            ));
+        }
+    }
+    if command[0].contains(CLIENT_ADDR) {
+        return Err(format!(
+            "{what}: `{CLIENT_ADDR}` is an argument, not the program"
+        ));
+    }
+    Ok(())
+}
+
+fn check_debugger(debugger: &DebuggerDecl) -> Result<(), String> {
+    if debugger.extensions.is_empty() {
+        return Err("it names no extensions, so no file would be debugged with it".to_owned());
+    }
+    for kind in &debugger.extensions {
+        if !is_extension(kind) {
+            return Err(format!(
+                "`{kind}` is not a file type: an extension without the dot"
+            ));
+        }
+    }
+    check_command(&debugger.command, debugger.transport, "`command`")?;
+    for (system, decl) in [
+        ("linux", &debugger.linux),
+        ("macos", &debugger.macos),
+        ("windows", &debugger.windows),
+    ] {
+        if let Some(command) = decl.as_ref().and_then(|decl| decl.command.as_ref()) {
+            check_command(
+                command,
+                debugger.transport,
+                &format!("`[debugger.{system}]` `command`"),
+            )?;
+        }
+    }
+    if debugger.launch_keys.is_empty() {
+        return Err(
+            "`launch_keys` is empty: the plugin could give the adapter no settings".to_owned(),
+        );
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for key in &debugger.launch_keys {
+        let good = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !good {
+            return Err(format!(
+                "`{key}` is not a key of the launch settings: letters, digits and `_`"
+            ));
+        }
+        if seen.contains(&key.as_str()) {
+            return Err(format!("`{key}` is in `launch_keys` twice"));
+        }
+        seen.push(key);
+    }
+    for requirement in debugger.all_requires() {
+        if !is_program(&requirement.command) {
+            return Err(format!(
+                "`{}` in `requires` is not a program name: a name with no path",
+                requirement.command
+            ));
+        }
+        if let Some(expect) = &requirement.expect {
+            expected_version(expect)?;
+        }
+    }
+    let mut platforms: Vec<&str> = Vec::new();
+    for asset in &debugger.assets {
+        if !platform::is_known(&asset.platform) {
+            return Err(format!(
+                "`{}` is not a platform: a system ({}) and a processor ({}), such as `linux-x86_64`",
+                asset.platform,
+                platform::SYSTEMS.join(", "),
+                platform::PROCESSORS.join(", ")
+            ));
+        }
+        if platforms.contains(&asset.platform.as_str()) {
+            return Err(format!("`{}` has two assets", asset.platform));
+        }
+        platforms.push(&asset.platform);
+        if !is_file_name(&asset.file) {
+            return Err(format!(
+                "`{}` is not a file of the release: a name with no path",
+                asset.file
+            ));
+        }
+        if !is_sha256(&asset.sha256) {
+            return Err(format!(
+                "the sha256 of `{}` is 64 digits of lower case hex",
+                asset.file
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The version a program has to print, from `>=` and a version (`>=3.8`, `>=1.21.0`): the
+/// oldest one, as `[major, minor, patch]`.
+pub(crate) fn expected_version(text: &str) -> Result<[u64; 3], String> {
+    let bad =
+        || format!("`{text}` is not a version to expect: `>=` and a version, such as `>=3.8`");
+    let version = text.trim().strip_prefix(">=").ok_or_else(bad)?.trim();
+    let mut parts = [0u64; 3];
+    for (index, part) in version.split('.').enumerate() {
+        let slot = parts.get_mut(index).ok_or_else(bad)?;
+        *slot = part.parse().map_err(|_| bad())?;
+    }
+    Ok(parts)
+}
+
+/// A file type: an extension without the dot.
+fn is_extension(kind: &str) -> bool {
+    !kind.is_empty()
+        && kind
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '+')
+}
+
+/// A program looked up by name: no path, so a manifest cannot point at `/bin/sh` or `../x`.
+fn is_program(name: &str) -> bool {
+    is_file_name(name)
+}
+
+/// A name of one file: no folder, not hidden, nothing that is a way out.
+fn is_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', ':'])
+        && !name.chars().any(char::is_control)
+}
+
+fn is_sha256(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Lower case letters, digits, `-` and `_`, starting with a letter or digit.

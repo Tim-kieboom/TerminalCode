@@ -106,6 +106,7 @@ fn rig() -> Rig {
         "git",
         PluginRecord {
             run: Vec::new(),
+            adapter: String::new(),
             enabled: true,
             capabilities: ["git.read", "git.write", "git.remote", "editor.open"]
                 .map(str::to_owned)

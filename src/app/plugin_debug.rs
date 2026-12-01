@@ -38,7 +38,7 @@ impl App {
         (program, args, env): (String, Vec<String>, Vec<String>),
         cwd: PathBuf,
     ) {
-        if self.debug_active() {
+        if self.debug_active() || self.debug_starting() {
             self.send_to_plugin(
                 plugin,
                 ToPlugin::Refused {
@@ -75,7 +75,7 @@ impl App {
             );
             return;
         }
-        self.start_debug(&config, PathBuf::from(program), feeder);
+        self.start_native_debug(&config, PathBuf::from(program), feeder);
         match self.debug_active() {
             true => self.send_to_plugin(plugin, ToPlugin::Done { request }),
             false => self.plugin_debug_failed(

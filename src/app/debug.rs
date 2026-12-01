@@ -25,7 +25,7 @@ use crate::dap::{
     Variable, VariablesArguments, VariablesResponse,
 };
 use crate::event::Event;
-use crate::launch::{ConfigId, RunConfig, What, run_env};
+use crate::launch::{ConfigId, RunConfig};
 use crate::pty::{Feeder, Session, Shell, SpawnConfig};
 use crate::ui::ComponentKind;
 
@@ -46,7 +46,15 @@ pub(crate) type Adapter =
 #[derive(Default)]
 pub(super) struct Debugging {
     session: Option<Active>,
-    adapter: Option<Adapter>,
+    pub(super) adapter: Option<Adapter>,
+    /// A session a plugin is the debugger of, before its adapter started (see `debug_plugin.rs`).
+    pub(super) starting: Option<super::debug_plugin::Starting>,
+    /// The number of the last call made to a debugger plugin.
+    pub(super) requests: u64,
+    /// The session that goes was started by a plugin that is the debugger of the file, which
+    /// starts it again like any other; one a plugin started with a program it built itself (plugin
+    /// API 1.11) cannot be started again from here.
+    pub(super) by_debugger: bool,
     /// The expression the hover box waits for the value of.
     evaluating: evaluate::Evaluating,
     /// The session is being ended to start another one.
@@ -250,14 +258,40 @@ impl App {
         self.debug.session.is_some()
     }
 
-    /// Starts the adapter and the session for `config`, whose program is built at `program`.
-    pub(super) fn start_debug(&mut self, config: &RunConfig, program: PathBuf, feeder: Feeder) {
+    /// Starts `lldb-dap` and the session for a program that is built already, which a plugin
+    /// hands over (the `Debug` message of plugin API 1.11, for a test). This is the one place the
+    /// editor still starts an adapter itself: what the Debug key starts goes through the plugin that
+    /// is the debugger of the file (see `debug_plugin.rs`).
+    pub(super) fn start_native_debug(
+        &mut self,
+        config: &RunConfig,
+        program: PathBuf,
+        feeder: Feeder,
+    ) {
+        self.debug.by_debugger = false;
+        let adapter = self.debug.adapter.clone().unwrap_or_else(native_adapter);
+        let launch = self
+            .native_launch_arguments(config, &program)
+            .map_err(str::to_owned);
+        self.begin_session(config.id(), adapter, "lldb-dap", launch, feeder);
+    }
+
+    /// Starts the adapter and the session with it: `launch` are the adapter's own arguments
+    /// (the error is why they could not be made), and `adapter_id` is what the client calls
+    /// itself in `initialize`. The tab of the configuration `config` shows what goes wrong.
+    pub(super) fn begin_session(
+        &mut self,
+        config: &ConfigId,
+        adapter: Adapter,
+        adapter_id: &str,
+        launch: Result<Value, String>,
+        feeder: Feeder,
+    ) {
         let Some(events) = self.background.sender() else {
             self.state
                 .notify_error("debugging needs the event loop, which is not running");
             return;
         };
-        let adapter = self.debug.adapter.clone().unwrap_or_else(default_adapter);
         let wake: Box<dyn Fn() + Send> = {
             let events = events.clone();
             Box::new(move || {
@@ -274,7 +308,7 @@ impl App {
                 return;
             }
         };
-        let initialize = match client.initialize(&InitializeArguments::new("lldb-dap")) {
+        let initialize = match client.initialize(&InitializeArguments::new(adapter_id)) {
             Ok(reply) => reply,
             Err(error) => {
                 feeder.text(format!("\n[{error}]\n").as_bytes());
@@ -285,7 +319,7 @@ impl App {
         };
         // Nothing is known to be at the adapter yet.
         self.state.breakpoints_mut().forget_sent();
-        let launch = match self.launch_arguments(config, &program) {
+        let launch = match launch {
             Ok(launch) => launch,
             Err(why) => {
                 feeder.text(format!("\n[{why}]\n").as_bytes());
@@ -297,7 +331,7 @@ impl App {
         feeder.text(b"\n[starting the debugger]\n");
         self.debug.session = Some(Active {
             client,
-            config: config.id().clone(),
+            config: config.clone(),
             launch: Some(launch),
             feeder,
             initialized: false,
@@ -313,12 +347,13 @@ impl App {
         data.forget_stop();
         data.forget_watch_values();
         data.status = Status::Starting;
+        data.debugger = adapter_id.to_owned();
         self.needs_redraw = true;
     }
 
     /// The arguments of `launch` for `lldb-dap`: the program, how it is run, and that the client
     /// starts it in a terminal.
-    fn launch_arguments(
+    fn native_launch_arguments(
         &self,
         config: &RunConfig,
         program: &std::path::Path,
@@ -329,19 +364,11 @@ impl App {
             Some(folder) => root.join(folder),
             None => root,
         };
-        let mut env: Vec<String> = match config.what() {
-            What::Cargo(target) => run_env(target)
-                .into_iter()
-                .map(|(name, value)| format!("{name}={value}"))
-                .collect(),
-            _ => Vec::new(),
-        };
-        env.extend(
-            expanded
-                .env
-                .iter()
-                .map(|(name, value)| format!("{name}={value}")),
-        );
+        let env: Vec<String> = expanded
+            .env
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
         Ok(json!({
             "program": program,
             "args": expanded.args,
@@ -377,9 +404,21 @@ impl App {
                 request: ReverseRequest::RunInTerminal(run),
             } => self.debug_run_in_terminal(active, seq, run),
             Update::Closed(reason) => {
-                active
-                    .ending
-                    .get_or_insert(format!("the debug adapter went away: {reason}"));
+                // An adapter that dies before it says anything (an interpreter that is too old,
+                // a missing library) has said why on its standard error, and nowhere else.
+                let said = active.client.stderr_tail();
+                if !said.is_empty() {
+                    active
+                        .feeder
+                        .text(format!("\n[the adapter said:]\n{}\n", said.join("\n")).as_bytes());
+                }
+                let message = match said.last() {
+                    Some(last) => {
+                        format!("the debug adapter went away: {reason} (it said: {last})")
+                    }
+                    None => format!("the debug adapter went away: {reason}"),
+                };
+                active.ending.get_or_insert(message);
             }
         }
     }
@@ -391,6 +430,12 @@ impl App {
                 self.debug_send_breakpoints(active);
             }
             DapEvent::Stopped(stop) => self.debug_stopped(active, stop),
+            // What the adapter or the program printed (an adapter that builds the program says
+            // why a build failed here, one that starts it itself gives its output): it is shown in
+            // the tab of the session, where the user looks. Not what is only for the client.
+            DapEvent::Output(output) if output.category.as_deref() != Some("telemetry") => {
+                active.feeder.text(output.output.as_bytes());
+            }
             DapEvent::Continued(_) => {
                 let data = self.state.debug_mut();
                 data.forget_stop();
@@ -982,6 +1027,9 @@ impl App {
     pub(super) fn debug_stop(&mut self) {
         // A stop asked for while a restart goes on is a stop.
         self.debug.restart = false;
+        if self.stop_starting() {
+            return;
+        }
         self.stop_session();
     }
 
@@ -1044,6 +1092,7 @@ impl App {
 
     /// Gives up on a request that was never answered.
     pub(super) fn debug_forget_stale(&mut self) {
+        self.debug_starting_stale();
         let Some(active) = &self.debug.session else {
             return;
         };
@@ -1066,10 +1115,12 @@ impl App {
     /// Whether the session that goes was started by a plugin (its configuration is none of the
     /// project's list).
     fn debug_of_plugin(&self) -> bool {
-        self.debug
-            .session
-            .as_ref()
-            .is_some_and(|active| active.config.as_str().starts_with(PLUGIN_CONFIG))
+        !self.debug.by_debugger
+            && self
+                .debug
+                .session
+                .as_ref()
+                .is_some_and(|active| active.config.as_str().starts_with(PLUGIN_CONFIG))
     }
 
     /// The name of the run configuration `id`, for the title of its tab.
@@ -1098,7 +1149,7 @@ enum Control {
 }
 
 /// Starts the adapter as a program: `lldb-dap`, or what `TRCODE_DEBUG_ADAPTER` names.
-fn default_adapter() -> Adapter {
+fn native_adapter() -> Adapter {
     Arc::new(|wake| {
         let program =
             std::env::var("TRCODE_DEBUG_ADAPTER").unwrap_or_else(|_| "lldb-dap".to_owned());

@@ -14,10 +14,14 @@
 //! [`Thread`] in the manifest, which is refused when unknown (see its doc).
 
 pub use abi::{Abi, AbiError};
-pub use manifest::{LanguageDecl, Manifest, Thread};
+pub use manifest::{
+    AdapterAsset, CLIENT_ADDR, DebuggerDecl, LanguageDecl, Manifest, Requirement, SystemDecl,
+    Thread, Transport, platform, system,
+};
 pub use message::{
-    ActionDecl, Capability, FromPlugin, GitEntry, GitKind, GitSection, GitSummary, MessageError,
-    Refusal, RunStream, ToPlugin, WireButton, WireLine, WireMenuItem, WireSpan, WireView,
+    ActionDecl, Capability, DebugBuildStep, DebugConfig, DebugTarget, FromPlugin, GitEntry,
+    GitKind, GitSection, GitSummary, MessageError, Refusal, RunStream, ToPlugin, WireButton,
+    WireLine, WireMenuItem, WireSpan, WireView,
 };
 pub use plugin::Plugin;
 pub use run::{PatternError, RunPattern, allows, parse_all};

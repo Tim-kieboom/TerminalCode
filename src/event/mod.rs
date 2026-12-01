@@ -102,6 +102,17 @@ pub(crate) enum Event {
     },
     /// The debug adapter said something, or answered (see `app/debug.rs`).
     DebugChanged,
+    /// What a debugger plugin needs on the machine was looked at: how it went, as the words to
+    /// tell the user when something is missing (see `app/debug_plugin.rs`).
+    DebuggerChecked {
+        request: u64,
+        result: Result<(), String>,
+    },
+    /// The build a debugger plugin asked for is over.
+    DebuggerBuilt {
+        request: u64,
+        outcome: crate::app::debug_plugin::StepOutcome,
+    },
     /// The run configurations were worked out (see `app/run.rs`).
     RunList(crate::launch::RunList),
     /// The build of a run is over: how it went. `generation` tells which build, since a

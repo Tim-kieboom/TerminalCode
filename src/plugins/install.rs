@@ -41,6 +41,12 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_TEXT: u64 = 1024 * 1024;
 /// The largest module, in bytes.
 const MAX_MODULE: u64 = 32 * 1024 * 1024;
+/// The largest adapter program (a debugger is a big binary), in bytes.
+const MAX_ADAPTER: u64 = 256 * 1024 * 1024;
+/// How long the download of an adapter may take: it is a few times the size of a module.
+const ADAPTER_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// The folder in a plugin's folder that has the adapter program the installer fetched.
+pub(crate) const ADAPTER_DIR: &str = "adapter";
 
 /// Where downloads may come from.
 #[derive(Debug, Clone, Copy)]
@@ -104,6 +110,12 @@ pub(crate) enum InstallError {
     TooLarge { url: String, limit: u64 },
     #[error("the module does not match what the index promised")]
     HashMismatch,
+    #[error("the debugger `{file}` does not match the hash its manifest gives")]
+    AdapterHashMismatch { file: String },
+    #[error(
+        "its debugger has no program for this platform, {platform} (it has: {available}): nothing was installed"
+    )]
+    NoAdapterForPlatform { platform: String, available: String },
     #[error("{0}")]
     Untrusted(String),
     #[error("it needs more than this TerminalCode has: {0}")]
@@ -135,6 +147,8 @@ impl From<std::io::Error> for InstallError {
 pub(crate) enum Stage {
     Manifest,
     Module,
+    /// The adapter program of a debugger, which is big.
+    Adapter,
     Checking,
     Installing,
 }
@@ -170,6 +184,9 @@ pub(crate) struct Marker {
     pub entry: Entry,
     /// The hash of the module as it was put in the folder.
     pub sha256: String,
+    /// The hash of the adapter program of a debugger, as it was put in the folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter_sha256: Option<String>,
 }
 
 /// The marker of the plugin folder `dir`, when the installer made it.
@@ -188,11 +205,22 @@ pub(crate) fn fetch(
     limit: u64,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, InstallError> {
+    fetch_within(url, policy, limit, TIMEOUT, cancel)
+}
+
+/// [`fetch`] with its own limit of time, for what takes longer than a manifest.
+fn fetch_within(
+    url: &str,
+    policy: Policy,
+    limit: u64,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, InstallError> {
     stop_if(cancel)?;
     let (done, answer) = std::sync::mpsc::channel();
     let url = url.to_owned();
     std::thread::spawn(move || {
-        let _ = done.send(fetch_blocking(&url, policy, limit));
+        let _ = done.send(fetch_blocking(&url, policy, limit, timeout));
     });
     loop {
         match answer.recv_timeout(Duration::from_millis(50)) {
@@ -207,9 +235,14 @@ pub(crate) fn fetch(
     }
 }
 
-fn fetch_blocking(url: &str, policy: Policy, limit: u64) -> Result<Vec<u8>, InstallError> {
+fn fetch_blocking(
+    url: &str,
+    policy: Policy,
+    limit: u64,
+    timeout: Duration,
+) -> Result<Vec<u8>, InstallError> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(TIMEOUT))
+        .timeout_global(Some(timeout))
         .max_redirects(0)
         .http_status_as_error(false)
         .build()
@@ -325,8 +358,25 @@ pub(crate) fn install(
 
     progress(Stage::Manifest);
     let manifest_text = fetch(&entry.manifest, policy, MAX_TEXT, cancel)?;
+    // What the manifest says of a debugger's program is known before anything big is fetched:
+    // a platform with no program is refused here, with nothing downloaded.
+    let wanted = wanted_adapter(&manifest_text)?;
     progress(Stage::Module);
     let module = fetch(&entry.module, policy, MAX_MODULE, cancel)?;
+    let adapter = match &wanted {
+        Some(wanted) => {
+            progress(Stage::Adapter);
+            let program = fetch_within(
+                &sibling(&entry.manifest, &wanted.file),
+                policy,
+                MAX_ADAPTER,
+                ADAPTER_TIMEOUT,
+                cancel,
+            )?;
+            Some((wanted, program))
+        }
+        None => None,
+    };
 
     // The description is not what runs, so it is not checked and it is not needed:
     // a plugin without one, or one that cannot be fetched, installs all the same.
@@ -347,9 +397,28 @@ pub(crate) fn install(
     }
     stop_if(cancel)?;
 
+    // The program of a debugger runs with the user's rights, so it is the one its manifest names.
+    let adapter_hash = match &adapter {
+        Some((wanted, program)) => {
+            let found = hex(&Sha256::digest(program));
+            if found != wanted.sha256 {
+                return Err(InstallError::AdapterHashMismatch {
+                    file: wanted.file.clone(),
+                });
+            }
+            Some(found)
+        }
+        None => None,
+    };
+    stop_if(cancel)?;
+
     // Trust on first use: this version's hash is pinned now, or must match its pin.
     Pins::trust(plugins_dir, &entry.id, &entry.version, &hash)
         .map_err(|error| InstallError::Untrusted(error.to_string()))?;
+    if let Some(found) = &adapter_hash {
+        Pins::trust(plugins_dir, &adapter_pin(&entry.id), &entry.version, found)
+            .map_err(|error| InstallError::Untrusted(error.to_string()))?;
+    }
 
     progress(Stage::Installing);
     let workshop = plugins_dir.join(STAGING);
@@ -359,6 +428,14 @@ pub(crate) fn install(
         module: &module,
         description: description.as_deref(),
         hash: &hash,
+        adapter: adapter
+            .as_ref()
+            .zip(adapter_hash.as_deref())
+            .map(|((wanted, program), hash)| InstalledAdapter {
+                name: &wanted.program,
+                bytes: program,
+                hash,
+            }),
     };
     let result = build_and_swap(entry, &files, &staged, &target, host);
     // Whatever is left in the workshop (a failed build, the old copy) goes.
@@ -373,6 +450,73 @@ struct Files<'a> {
     description: Option<&'a [u8]>,
     /// The hash of the module.
     hash: &'a str,
+    /// The program of a debugger.
+    adapter: Option<InstalledAdapter<'a>>,
+}
+
+/// The adapter program an install puts in the plugin's folder.
+#[derive(Clone, Copy)]
+struct InstalledAdapter<'a> {
+    /// The file's name in the folder: the program of the manifest's `command`.
+    name: &'a str,
+    bytes: &'a [u8],
+    /// Its hash.
+    hash: &'a str,
+}
+
+/// The adapter program the manifest names for this platform.
+struct WantedAdapter {
+    /// The file in the release.
+    file: String,
+    /// What the manifest says its hash is.
+    sha256: String,
+    /// The name it has in the plugin's folder, which `command` starts.
+    program: String,
+}
+
+/// The name a debugger's program is pinned under (a version has a pin for the module and one
+/// for the program).
+fn adapter_pin(id: &str) -> String {
+    format!("{id}/{ADAPTER_DIR}")
+}
+
+/// What the manifest at `text` says of the program of its debugger for this platform; `None`
+/// for a plugin with no debugger or one that expects the program on the machine.
+fn wanted_adapter(text: &[u8]) -> Result<Option<WantedAdapter>, InstallError> {
+    let invalid = |error: String| InstallError::Manifest(ManifestError::Invalid(error));
+    let text = std::str::from_utf8(text).map_err(|error| invalid(error.to_string()))?;
+    let manifest: crate::plugin_api::Manifest =
+        toml::from_str(text).map_err(|error| invalid(error.to_string()))?;
+    let Some(debugger) = manifest.debugger else {
+        return Ok(None);
+    };
+    if debugger.assets.is_empty() {
+        return Ok(None);
+    }
+    let platform = crate::plugin_api::platform::current();
+    let asset = debugger
+        .assets
+        .iter()
+        .find(|asset| asset.platform == platform)
+        .ok_or_else(|| InstallError::NoAdapterForPlatform {
+            platform,
+            available: debugger
+                .assets
+                .iter()
+                .map(|asset| asset.platform.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        })?;
+    let program = debugger
+        .command_on(crate::plugin_api::system())
+        .first()
+        .cloned()
+        .unwrap_or_default();
+    Ok(Some(WantedAdapter {
+        file: asset.file.clone(),
+        sha256: asset.sha256.clone(),
+        program,
+    }))
 }
 
 fn build_and_swap(
@@ -387,6 +531,7 @@ fn build_and_swap(
         module,
         description,
         hash,
+        adapter,
     } = *files;
     let _ = fs::remove_dir_all(staged);
     fs::create_dir_all(staged)?;
@@ -406,9 +551,13 @@ fn build_and_swap(
     if let Some(description) = description {
         fs::write(staged.join(DESCRIPTION_FILE), description)?;
     }
+    if let Some(adapter) = &adapter {
+        write_adapter(staged, adapter)?;
+    }
     let marker = Marker {
         entry: entry.clone(),
         sha256: hash.to_owned(),
+        adapter_sha256: adapter.as_ref().map(|adapter| adapter.hash.to_owned()),
     };
     fs::write(
         staged.join(MARKER_FILE),
@@ -438,6 +587,20 @@ fn build_and_swap(
     Ok(manifest::read(target, host)?)
 }
 
+/// Puts the adapter program in `adapter/` of the plugin's folder and makes it a program that runs.
+fn write_adapter(staged: &Path, adapter: &InstalledAdapter<'_>) -> Result<(), InstallError> {
+    let folder = staged.join(ADAPTER_DIR);
+    fs::create_dir_all(&folder)?;
+    let file = folder.join(adapter.name);
+    fs::write(&file, adapter.bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
 /// Removes the plugin `id` the manager installed.
 pub(crate) fn remove(plugins_dir: &Path, id: &str) -> Result<(), InstallError> {
     let dir = plugins_dir.join(id);
@@ -448,6 +611,6 @@ pub(crate) fn remove(plugins_dir: &Path, id: &str) -> Result<(), InstallError> {
     Ok(())
 }
 
-pub(super) fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

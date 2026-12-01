@@ -1,10 +1,12 @@
-//! The editor debugging a real project with the real `lldb-dap`: ignored unless asked for.
+//! The editor debugging a real project with the real `lldb-dap`, through the Rust debugger that
+//! ships with the editor (a plugin: it asks for the build, the editor runs it in the tab, and the
+//! plugin gives the settings of the adapter): ignored unless asked for.
 //!
 //! ```text
-//! TRCODE_DEBUG_ADAPTER=/path/to/lldb-dap cargo test -p terminal_code real_debug -- --ignored
+//! cargo test -p terminal_code --lib real_debug_tests -- --ignored
 //! ```
 //!
-//! They need `cargo` too, and `lldb-dap` (LLVM) on the `PATH` or named by the variable.
+//! They need `cargo` too, and `lldb-dap` (LLVM) on the `PATH` (or named by `TRCODE_DEBUG_ADAPTER`).
 
 #![cfg(unix)]
 
@@ -38,10 +40,15 @@ fn project() -> Rig {
     let mut state = AppState::default();
     state.open_project(&root).unwrap();
     let (tx, events) = mpsc::channel(1024);
+    // Debugging runs the code of the project, which the user trusts first (the folder is asked
+    // about, and the question is tested on its own).
+    let mut saved = SavedState::default();
+    saved.trust(&root.to_string_lossy());
     let app = App::new(state)
-        .with_events(tx)
+        .with_bundled_plugins()
         .with_config_dir(Some(config.path().to_path_buf()))
-        .with_saved_state(SavedState::default());
+        .with_saved_state(saved)
+        .with_events(tx);
     let mut rig = Rig {
         app,
         events,
@@ -55,9 +62,24 @@ fn project() -> Rig {
 }
 
 #[test]
-#[ignore = "needs cargo and lldb-dap: TRCODE_DEBUG_ADAPTER=/path/to/lldb-dap"]
-fn the_editor_debugs_a_real_cargo_project_with_the_real_lldb_dap() {
+#[ignore = "needs cargo and lldb-dap on the PATH"]
+fn the_rust_debugger_that_ships_with_the_editor_debugs_a_real_cargo_project() {
     let mut rig = project();
+    rig.wait_for("the Rust debugger", |rig| {
+        rig.app.plugin_is_running("rust-debug")
+    });
+    rig.app.load_run_list_for_test();
+    rig.wait_for("the run list", |rig| rig.app.run_list_len() == Some(1));
+
+    walk_through(&mut rig);
+
+    // The pane said which plugin and which adapter debugged.
+    assert_eq!(rig.app.state().debug().debugger, "rust-debug: lldb-dap");
+}
+
+/// What the editor does from the key to the end of the program, with breakpoints, the pane, the
+/// hover box, a watch, a step, a restart and the output of the program in its tab.
+fn walk_through(rig: &mut Rig) {
     rig.app
         .state_mut()
         .workspace_mut()
@@ -155,4 +177,34 @@ fn the_editor_debugs_a_real_cargo_project_with_the_real_lldb_dap() {
     rig.wait_for("the program's output", |rig| {
         rig.tab_text().contains("total = 6")
     });
+}
+
+#[test]
+#[ignore = "needs cargo and lldb-dap on the PATH"]
+fn a_real_build_error_is_in_the_tab_and_no_session_starts() {
+    let mut rig = project();
+    fs::write(
+        rig.root.join("src/main.rs"),
+        "fn main() {\n    let x: u32 = \"no\";\n}\n",
+    )
+    .unwrap();
+    rig.wait_for("the Rust debugger", |rig| {
+        rig.app.plugin_is_running("rust-debug")
+    });
+    rig.app.load_run_list_for_test();
+    rig.wait_for("the run list", |rig| rig.app.run_list_len() == Some(1));
+    rig.app
+        .state_mut()
+        .workspace_mut()
+        .open_path(&rig.root.join("src/main.rs"))
+        .unwrap();
+
+    rig.app.run_action(Action::Debug);
+
+    // Cargo's own words are in the tab, and the session ends there.
+    rig.wait_for("the build to fail", |rig| {
+        let tab = rig.tab_text();
+        tab.contains("found `&str`") && tab.contains("[the build failed: it ended with code 101]")
+    });
+    assert!(!rig.app.state().debug().status.is_active());
 }

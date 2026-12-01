@@ -595,3 +595,204 @@ fn the_description_is_found_next_to_the_manifest_whatever_its_address() {
     );
     assert_eq!(sibling("manifest.toml", "description.md"), "description.md");
 }
+
+// --- the program of a debugger ---
+
+/// The manifest of a debugger whose program is `program` for this platform (and one that is
+/// not this one), as the release file `dlv-here`.
+fn debugger_manifest(version: &str, program: &[u8]) -> String {
+    let sum = hex(&Sha256::digest(program));
+    let here = crate::plugin_api::platform::current();
+    format!(
+        "id = \"echo\"\nversion = \"{version}\"\nabi = \"1.16\"\nwasm = \"echo.wasm\"\ncapabilities = [\"debug.adapter\"]\n\
+         [debugger]\nextensions = [\"go\"]\ncommand = [\"dlv\", \"dap\"]\nlaunch_keys = [\"program\"]\n\
+         [[debugger.asset]]\nplatform = \"{here}\"\nfile = \"dlv-here\"\nsha256 = \"{sum}\"\n\
+         [[debugger.asset]]\nplatform = \"windows-aarch64\"\nfile = \"dlv-else\"\nsha256 = \"{sum}\"\n"
+    )
+}
+
+fn debugger_routes(
+    version: &str,
+    module: &[u8],
+    program: &[u8],
+    served: &[u8],
+) -> HashMap<&'static str, Reply> {
+    HashMap::from([
+        (
+            "/manifest.toml",
+            Reply::Body(debugger_manifest(version, program).into_bytes()),
+        ),
+        ("/echo.wasm", Reply::Body(module.to_vec())),
+        ("/dlv-here", Reply::Body(served.to_vec())),
+    ])
+}
+
+#[test]
+fn the_program_of_a_debugger_for_this_platform_is_fetched_checked_and_put_in_the_folder() {
+    let module = b"m";
+    let program = b"#!/bin/sh\necho adapter\n";
+    let address = serve(debugger_routes("1.0.0", module, program, program));
+    let dir = tempfile::tempdir().unwrap();
+    let mut seen = Vec::new();
+    install(
+        &entry(&address, "1.0.0", module),
+        dir.path(),
+        HOST,
+        LOCAL,
+        &never(),
+        |stage| seen.push(stage),
+    )
+    .unwrap();
+
+    assert_eq!(
+        &seen,
+        &[
+            Stage::Manifest,
+            Stage::Module,
+            Stage::Adapter,
+            Stage::Checking,
+            Stage::Installing,
+        ]
+    );
+    let file = dir.path().join("echo/adapter/dlv");
+    assert_eq!(fs::read(&file).unwrap(), program);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o111,
+            0o111
+        );
+    }
+    let marker = marker(&dir.path().join("echo")).unwrap();
+    assert_eq!(marker.adapter_sha256, Some(hex(&Sha256::digest(program))));
+}
+
+#[test]
+fn a_program_that_is_not_the_one_the_manifest_names_writes_nothing() {
+    let module = b"m";
+    let address = serve(debugger_routes("1.0.0", module, b"real", b"swapped"));
+    let dir = tempfile::tempdir().unwrap();
+
+    let error = install_entry(&entry(&address, "1.0.0", module), dir.path()).unwrap_err();
+
+    assert!(
+        matches!(&error, InstallError::AdapterHashMismatch { file } if file == "dlv-here"),
+        "{error}"
+    );
+    assert_eq!(names(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_platform_the_debugger_has_no_program_for_is_refused_before_a_program_is_fetched() {
+    let module = b"m";
+    let here = crate::plugin_api::platform::current();
+    // The program is for two platforms, neither of them this one, whichever this is.
+    let (first, second) = match here.starts_with("linux") {
+        true => ("macos-x86_64", "windows-aarch64"),
+        false => ("linux-x86_64", "linux-aarch64"),
+    };
+    let text = debugger_manifest("1.0.0", b"x")
+        .replace(&here, first)
+        .replace("windows-aarch64", second);
+    let mut routes = debugger_routes("1.0.0", module, b"x", b"x");
+    routes.insert("/manifest.toml", Reply::Body(text.into_bytes()));
+    let address = serve(routes);
+    let dir = tempfile::tempdir().unwrap();
+    let mut seen = Vec::new();
+
+    let error = install(
+        &entry(&address, "1.0.0", module),
+        dir.path(),
+        HOST,
+        LOCAL,
+        &never(),
+        |stage| seen.push(stage),
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(&error, InstallError::NoAdapterForPlatform { available, .. }
+            if available.contains(first) && available.contains(second)),
+        "{error}"
+    );
+    assert_eq!(seen, [Stage::Manifest]);
+    assert_eq!(names(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_debugger_that_expects_its_program_on_the_machine_downloads_none() {
+    let module = b"m";
+    let text = "id = \"echo\"\nversion = \"1.0.0\"\nabi = \"1.16\"\nwasm = \"echo.wasm\"\ncapabilities = [\"debug.adapter\"]\n\
+                [debugger]\nextensions = [\"rs\"]\ncommand = [\"lldb-dap\"]\nlaunch_keys = [\"program\"]\n";
+    let address = serve(HashMap::from([
+        ("/manifest.toml", Reply::Body(text.as_bytes().to_vec())),
+        ("/echo.wasm", Reply::Body(module.to_vec())),
+    ]));
+    let dir = tempfile::tempdir().unwrap();
+    let mut seen = Vec::new();
+
+    install(
+        &entry(&address, "1.0.0", module),
+        dir.path(),
+        HOST,
+        LOCAL,
+        &never(),
+        |stage| seen.push(stage),
+    )
+    .unwrap();
+
+    assert!(!seen.contains(&Stage::Adapter));
+    assert!(!dir.path().join("echo/adapter").exists());
+    assert_eq!(
+        marker(&dir.path().join("echo")).unwrap().adapter_sha256,
+        None
+    );
+}
+
+#[test]
+fn a_program_that_changes_under_a_version_that_was_installed_is_refused() {
+    let module = b"m";
+    let dir = tempfile::tempdir().unwrap();
+    let first = serve(debugger_routes("1.0.0", module, b"one", b"one"));
+    install_entry(&entry(&first, "1.0.0", module), dir.path()).unwrap();
+
+    let second = serve(debugger_routes("1.0.0", module, b"two", b"two"));
+    let error = install_entry(&entry(&second, "1.0.0", module), dir.path()).unwrap_err();
+
+    assert!(matches!(error, InstallError::Untrusted(_)), "{error}");
+    assert_eq!(
+        fs::read(dir.path().join("echo/adapter/dlv")).unwrap(),
+        b"one"
+    );
+}
+
+#[test]
+fn a_stop_while_the_program_downloads_writes_nothing() {
+    let module = b"m";
+    let mut routes = debugger_routes("1.0.0", module, b"x", b"x");
+    routes.insert("/dlv-here", Reply::Hang);
+    let address = serve(routes);
+    let dir = tempfile::tempdir().unwrap();
+    let cancel = AtomicBool::new(false);
+
+    let error = std::thread::scope(|scope| {
+        let stopper = scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        let result = install(
+            &entry(&address, "1.0.0", module),
+            dir.path(),
+            HOST,
+            LOCAL,
+            &cancel,
+            |_| {},
+        );
+        stopper.join().unwrap();
+        result.unwrap_err()
+    });
+
+    assert!(matches!(error, InstallError::Cancelled), "{error}");
+    assert_eq!(names(dir.path()), Vec::<String>::new());
+}

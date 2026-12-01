@@ -30,6 +30,7 @@ fn what_the_user_decided_about_a_plugin_is_remembered_and_a_reset_forgets_it() {
     let mut state = SavedState::default();
     let record = PluginRecord {
         run: Vec::new(),
+        adapter: String::new(),
         enabled: true,
         capabilities: vec!["git.read".into()],
         place: None,
@@ -55,6 +56,7 @@ fn the_decisions_are_written_to_the_state_file_and_read_back() {
         "viewer",
         PluginRecord {
             run: Vec::new(),
+            adapter: String::new(),
             enabled: true,
             capabilities: vec!["git.read".into(), "git.write".into()],
             place: None,
@@ -108,6 +110,7 @@ fn install(config: &Path, id: &str, extra: &str, module: &[u8]) {
 fn on(capabilities: &[&str]) -> PluginRecord {
     PluginRecord {
         run: Vec::new(),
+        adapter: String::new(),
         enabled: true,
         capabilities: capabilities.iter().map(|name| (*name).to_owned()).collect(),
         place: None,
@@ -902,5 +905,89 @@ fn a_plugin_without_a_pane_cannot_be_placed_or_opened() {
         rig.remembered().plugin("hello"),
         None,
         "nothing was remembered"
+    );
+}
+
+// --- a debugger: what the user is shown, and asked again when the adapter changes ---
+
+const DEBUGGER_MANIFEST: &str = "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"go\", \"mod\"]\ncommand = [\"dlv\", \"dap\"]\nlaunch_keys = [\"mode\", \"program\"]\n";
+
+#[test]
+fn a_debugger_is_asked_with_its_adapter_its_files_and_the_settings_it_may_give() {
+    let rig = rig(DEBUGGER_MANIFEST, saved_with(on(&[])));
+
+    assert!(rig.asking());
+    let question = rig.question();
+    assert!(
+        question.contains("be the debugger of some files"),
+        "{question}"
+    );
+    assert!(question.contains("code of the project"), "{question}");
+    assert!(question.contains(".go, .mod"), "{question}");
+    assert!(question.contains("`dlv dap`"), "{question}");
+    assert!(question.contains("already on your machine"), "{question}");
+    assert!(question.contains("mode, program"), "{question}");
+}
+
+#[test]
+fn a_debugger_with_assets_says_it_downloads_and_for_which_platforms() {
+    let sum = "0".repeat(64);
+    let manifest = format!(
+        "{DEBUGGER_MANIFEST}[[debugger.asset]]\nplatform = \"linux-x86_64\"\nfile = \"dlv\"\nsha256 = \"{sum}\"\n\
+         [[debugger.asset]]\nplatform = \"macos-aarch64\"\nfile = \"dlv-mac\"\nsha256 = \"{sum}\"\n"
+    );
+    let rig = rig(&manifest, saved_with(on(&[])));
+
+    let question = rig.question();
+    assert!(question.contains("the installer downloads"), "{question}");
+    assert!(
+        question.contains("linux-x86_64, macos-aarch64"),
+        "{question}"
+    );
+}
+
+#[test]
+fn yes_remembers_the_adapter_the_user_was_shown() {
+    let mut rig = rig(DEBUGGER_MANIFEST, saved_with(on(&[])));
+
+    rig.press(KeyCode::Char('y'));
+    rig.wait_until("the plugin's view", |rig| rig.has_view());
+
+    let remembered = rig.remembered();
+    assert_eq!(remembered.plugin("hello").unwrap().adapter, "dlv dap");
+}
+
+#[test]
+fn a_plugin_whose_adapter_changes_is_asked_again_and_one_whose_adapter_does_not_is_not() {
+    let mut shown = on(&["debug.adapter"]);
+    shown.adapter = "dlv dap".to_owned();
+    let mut quiet = rig(DEBUGGER_MANIFEST, saved_with(shown));
+    assert!(!quiet.asking());
+    quiet.wait_until("the plugin's view", |rig| rig.has_view());
+
+    let mut other = on(&["debug.adapter"]);
+    other.adapter = "lldb-dap".to_owned();
+    assert!(rig(DEBUGGER_MANIFEST, saved_with(other)).asking());
+
+    assert!(
+        rig(DEBUGGER_MANIFEST, saved_with(on(&["debug.adapter"]))).asking(),
+        "nothing was remembered of an adapter"
+    );
+}
+
+#[test]
+fn a_debugger_that_dials_back_says_so_in_the_question() {
+    let manifest = "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"go\"]\ntransport = \"socket\"\ncommand = [\"dlv\", \"dap\", \"--client-addr\", \"${client_addr}\"]\nlaunch_keys = [\"mode\"]\n";
+    let rig = rig(manifest, saved_with(on(&[])));
+
+    let question = rig.question();
+
+    assert!(
+        question.contains("`dlv dap --client-addr ${client_addr}`"),
+        "{question}"
+    );
+    assert!(
+        question.contains("dials back to the editor on a local socket"),
+        "{question}"
     );
 }

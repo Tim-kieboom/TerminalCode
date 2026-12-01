@@ -21,7 +21,7 @@ use crate::event::action::Action;
 use crate::persist::saved_state::Place;
 use crate::plugins::index::{Availability, Entry as IndexEntry, Index};
 use crate::plugins::install::{self, InstallError, JobEvent, Policy, Stage};
-use crate::plugins::manifest::{self, Host, Installed, is_newer};
+use crate::plugins::manifest::{Host, Installed, is_newer};
 use crate::plugins::tags::Tag;
 use crate::ui::layout::RIGHT_BAR_MIN_WIDTH;
 
@@ -206,7 +206,7 @@ impl App {
             return;
         };
         self.plugins.manager.return_to = None;
-        self.plugins.manager.found = manifest::scan(&dir, Host::THIS);
+        self.rescan_plugin_folder(&dir);
         self.stop_plugins_that_are_gone();
         let mut list = PluginList::new(self.plugin_rows(), self.plugins.store.shown_note());
         if let Some(id) = chosen {
@@ -388,7 +388,9 @@ impl App {
         let managed = install::marker(&installed.dir).is_some();
         let update = update_for(installed, entry);
         let mut parts = Vec::new();
-        if !managed {
+        if installed.bundled.is_some() {
+            parts.push("bundled".to_owned());
+        } else if !managed {
             parts.push("local".to_owned());
         }
         if let Some(entry) = update {
@@ -782,6 +784,7 @@ impl App {
                 let what = match stage {
                     Stage::Manifest => "downloading the manifest",
                     Stage::Module => "downloading the module",
+                    Stage::Adapter => "downloading the debugger",
                     Stage::Checking => "checking the module",
                     Stage::Installing => "installing",
                 };
@@ -822,7 +825,7 @@ impl App {
         if was_running {
             self.stop_plugin(id);
         }
-        self.plugins.manager.found = manifest::scan(&dir, Host::THIS);
+        self.rescan_plugin_folder(&dir);
         if update && was_running {
             let Some(installed) = self.plugins.manager.installed(id).cloned() else {
                 self.show_plugin_list(Some(id));
@@ -982,6 +985,12 @@ impl App {
             ));
         }
         match &installed {
+            Some(installed) if installed.bundled.is_some() => {
+                head.push(
+                    "Ships with the editor: on from the first start, and turned off here if you do not want it."
+                        .to_owned(),
+                );
+            }
             Some(installed) if install::marker(&installed.dir).is_none() => {
                 head.push("A plugin of your own: the manager leaves it alone.".to_owned());
             }
@@ -1107,6 +1116,12 @@ impl App {
             });
             return;
         };
+        if installed.bundled.is_some() {
+            self.state.notify(format!(
+                "plugin {id} ships with the editor and cannot be removed: turn it off in the list"
+            ));
+            return;
+        }
         if install::marker(&installed.dir).is_none() {
             self.state.notify(format!(
                 "plugin {id} is one of your own: the manager does not remove it, delete its folder by hand"
@@ -1130,7 +1145,7 @@ impl App {
                 .state
                 .notify_error(format!("plugin {id} was not removed: {error}")),
         }
-        self.plugins.manager.found = manifest::scan(&dir, Host::THIS);
+        self.rescan_plugin_folder(&dir);
         self.show_plugin_list(Some(id));
     }
 

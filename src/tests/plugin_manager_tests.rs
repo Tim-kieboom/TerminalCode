@@ -229,6 +229,7 @@ fn record(enabled: bool, place: Option<Place>) -> PluginRecord {
         file_types: Vec::new(),
         own_thread: false,
         run: Vec::new(),
+        adapter: String::new(),
     }
 }
 

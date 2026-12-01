@@ -15,10 +15,12 @@
 pub(crate) use crate::plugin_api::Thread;
 #[cfg(test)]
 pub(crate) use runtime::fuel_for;
-pub(crate) use runtime::{Notice, Runtime, WriteOp};
+pub(crate) use runtime::{BuildCommand, Notice, Runtime, WriteOp};
 
+pub(crate) mod bundled;
 mod calls;
-mod exec;
+pub(crate) mod debugger;
+pub(crate) mod exec;
 #[cfg(test)]
 pub(crate) mod fixtures;
 mod git_view;
@@ -27,6 +29,7 @@ pub(crate) mod install;
 mod instance;
 pub(crate) mod manifest;
 mod policy;
+pub(crate) mod requires;
 mod runs;
 mod runtime;
 pub(crate) mod search;

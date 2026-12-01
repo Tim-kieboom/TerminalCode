@@ -104,6 +104,22 @@ impl App {
                 env,
                 cwd,
             } => self.plugin_debug(&plugin, request, (program, args, env), cwd),
+            Notice::DebugFailed {
+                plugin,
+                request,
+                message,
+            } => self.plugin_debug_failed_to_start(&plugin, request, &message),
+            Notice::DebugBuild {
+                plugin,
+                request,
+                build,
+                state,
+            } => self.plugin_debug_built(&plugin, request, build, state),
+            Notice::DebugSettings {
+                plugin,
+                request,
+                settings,
+            } => self.plugin_debug_settings(&plugin, request, settings),
             Notice::GitWrite {
                 plugin,
                 request,

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use crossterm::event::{Event as InputEvent, KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{Value, json};
 
-use super::run_tests::{Rig, Setup, rig_with};
+use super::run_tests::{Rig, Setup, rig_with, rig_with_debugger};
 use crate::app::debug::Adapter as AdapterFactory;
 use crate::breakpoints::Kind;
 use crate::components::debug::model::Status;
@@ -40,7 +40,15 @@ pub(super) fn scripted(script: impl FnOnce(&mut Adapter) + Send + 'static) -> Ad
 /// adapter for.
 pub(super) fn debugging(script: impl FnOnce(&mut Adapter, &str) + Send + 'static) -> Rig {
     let setup = Setup::default();
-    let mut rig = rig_with(setup, None);
+    // An adapter is given so that the rig has the plugin that debugs; the scripted one is put in
+    // its place once the project's folder is known (the script names it).
+    let unused: AdapterFactory = Arc::new(|_| {
+        Err(DapError::Spawn {
+            program: "unused".to_owned(),
+            source: std::io::Error::from(std::io::ErrorKind::NotFound),
+        })
+    });
+    let mut rig = rig_with_debugger(setup, unused);
     let root = rig.root.display().to_string();
     fs::write(rig.root.join("main.rs"), SOURCE).unwrap();
     let factory = scripted(move |adapter| script(adapter, &root));
@@ -134,7 +142,10 @@ pub(super) fn until_the_first_stop(adapter: &mut Adapter, root: &str) {
 /// The same up to the answer with the stack: what is asked next depends on the test.
 pub(super) fn until_the_stack(adapter: &mut Adapter, root: &str) {
     let arguments = adapter.answer_initialize(json!({ "supportsConfigurationDoneRequest": true }));
-    assert_eq!(arguments["adapterID"], "lldb-dap");
+    assert_eq!(
+        arguments["adapterID"], "fakedbg",
+        "the client is called by the plugin that debugs"
+    );
     assert_eq!(arguments["supportsRunInTerminalRequest"], true);
     let (launch, launching) = adapter.expect_request("launch");
     assert!(
@@ -525,7 +536,7 @@ fn an_adapter_that_is_not_installed_says_how_to_get_it_and_the_tab_says_so_too()
             source: std::io::Error::from(std::io::ErrorKind::NotFound),
         })
     });
-    let mut rig = rig_with(Setup::default(), Some(adapter));
+    let mut rig = rig_with_debugger(Setup::default(), adapter);
 
     rig.app.run_action(Action::Debug);
 
@@ -570,6 +581,32 @@ fn a_launch_the_adapter_refuses_ends_the_session_with_its_words() {
 }
 
 #[test]
+fn what_the_adapter_says_with_an_output_event_is_in_the_tab_but_telemetry_is_not() {
+    let mut rig = debugging(|adapter, _root| {
+        adapter.answer_initialize(json!({}));
+        let (_launch, _) = adapter.expect_request("launch");
+        adapter.event(
+            "output",
+            json!({ "category": "stderr", "output": "Build Error: go build failed\n" }),
+        );
+        adapter.event("output", json!({ "output": "from the console\n" }));
+        adapter.event(
+            "output",
+            json!({ "category": "telemetry", "output": "do not show this\n" }),
+        );
+        while adapter.next().is_some() {}
+    });
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("what the adapter said", |rig| {
+        let tab = rig.tab_text();
+        tab.contains("Build Error: go build failed") && tab.contains("from the console")
+    });
+    assert!(!rig.tab_text().contains("do not show this"));
+}
+
+#[test]
 fn an_adapter_that_goes_away_ends_the_session() {
     let mut rig = debugging(|adapter, _root| {
         adapter.answer_initialize(json!({}));
@@ -587,7 +624,49 @@ fn an_adapter_that_goes_away_ends_the_session() {
 }
 
 #[test]
-fn a_command_of_the_file_cannot_be_debugged() {
+fn an_adapter_that_dies_saying_why_has_its_last_words_in_the_tab_and_the_message() {
+    let adapter: AdapterFactory = Arc::new(|wake| {
+        let script = "echo 'python 3.6 is too old' >&2; echo 'need 3.8 or later' >&2; exit 3";
+        crate::dap::Client::spawn("sh", &["-c".to_owned(), script.to_owned()], wake)
+    });
+    let mut rig = rig_with_debugger(Setup::default(), adapter);
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for_status("the end", |status| matches!(status, Status::Ended(_)));
+    assert!(
+        rig.said_has("the debug adapter went away"),
+        "{:?}",
+        rig.said()
+    );
+    assert!(
+        rig.said_has("(it said: need 3.8 or later)"),
+        "{:?}",
+        rig.said()
+    );
+    rig.wait_for("the tab to show what it said", |rig| {
+        let tab = rig.tab_text();
+        tab.contains("[the adapter said:]")
+            && tab.contains("python 3.6 is too old")
+            && tab.contains("need 3.8 or later")
+    });
+}
+
+#[test]
+fn an_adapter_that_goes_away_without_a_word_has_no_said_line() {
+    let mut rig = debugging(|adapter, _root| {
+        adapter.answer_initialize(json!({}));
+    });
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for_status("the end", |status| matches!(status, Status::Ended(_)));
+    assert!(!rig.said_has("it said"), "{:?}", rig.said());
+    assert!(!rig.tab_text().contains("the adapter said"));
+}
+
+#[test]
+fn an_entry_of_the_launch_file_that_is_a_command_has_nothing_to_debug_and_the_message_says_so() {
     let mut rig = rig_with(
         Setup {
             has_target: false,
@@ -600,26 +679,38 @@ fn a_command_of_the_file_cannot_be_debugged() {
     rig.app.run_action(Action::Debug);
 
     rig.wait_for("the message", |rig| {
-        rig.said_has("only a binary or an example")
+        rig.said_has("nothing to debug: open a file, or choose a program with the Run picker")
     });
     assert_eq!(rig.tabs(), 0);
 }
 
 #[test]
-fn a_build_that_fails_starts_no_adapter() {
-    let adapter: AdapterFactory = Arc::new(|_wake| panic!("no adapter is wanted"));
-    let mut rig = rig_with(
-        Setup {
-            build_code: 101,
-            build_says: "error: broken",
-            ..Setup::default()
-        },
-        Some(adapter),
-    );
+fn without_a_debugger_for_the_programs_of_the_project_the_message_says_where_to_get_one() {
+    // The project has a binary (`src/main.rs`), and no plugin debugs `.rs` files.
+    let mut rig = rig_with(Setup::default(), None);
 
     rig.app.run_action(Action::Debug);
 
-    rig.wait_for_text("[the build failed");
+    rig.wait_for("the message", |rig| {
+        rig.said_has(
+            "no debugger turned on for .rs files: install or turn one on in Plugins: Manage",
+        )
+    });
+    assert_eq!(rig.tabs(), 0);
+    assert!(!rig.app.state().debug().status.is_active());
+}
+
+#[test]
+fn debug_pressed_before_the_programs_are_known_waits_for_them() {
+    let mut rig = rig_with(Setup::default(), None);
+
+    // Nothing has worked the list out yet (the editor does when it starts, which a test does not).
+    assert_eq!(rig.app.run_list_len(), None);
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the list and the message that follows from it", |rig| {
+        rig.app.run_list_len().is_some() && rig.said_has("no debugger turned on for .rs files")
+    });
 }
 
 #[test]

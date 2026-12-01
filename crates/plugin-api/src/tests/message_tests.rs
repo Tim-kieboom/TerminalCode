@@ -4,9 +4,9 @@
 //! not a change to the test.
 
 use crate::{
-    ActionDecl, Capability, FromPlugin, GitEntry, GitKind, GitSection, GitSummary, MAX_MESSAGE,
-    Manifest, MessageError, Refusal, RunStream, ToPlugin, WireButton, WireLine, WireMenuItem,
-    WireSpan, WireView,
+    ActionDecl, Capability, DebugBuildStep, DebugConfig, DebugTarget, FromPlugin, GitEntry,
+    GitKind, GitSection, GitSummary, MAX_MESSAGE, Manifest, MessageError, Refusal, RunStream,
+    ToPlugin, WireButton, WireLine, WireMenuItem, WireSpan, WireView,
 };
 
 // --- ABI 1.0, as written ---
@@ -1442,4 +1442,118 @@ fn a_diff_is_asked_for_by_the_path_of_the_file() {
 
     assert_eq!(message.to_bytes().unwrap(), wire.as_bytes());
     assert_eq!(FromPlugin::from_bytes(wire.as_bytes()), Ok(message));
+}
+
+// --- plugin API 1.16: a plugin that is the debugger of some files ---
+
+#[test]
+fn the_editor_asks_a_debugger_what_to_build_and_then_to_launch() {
+    let prepare = ToPlugin::DebugPrepare {
+        request: 4,
+        file: "cmd/app/main.go".to_owned(),
+        root: "/p".to_owned(),
+        platform: "linux-x86_64".to_owned(),
+        config: None,
+    };
+    let text = r#"{"type":"debug_prepare","request":4,"file":"cmd/app/main.go","root":"/p","platform":"linux-x86_64"}"#;
+    assert_eq!(prepare.to_bytes().unwrap(), text.as_bytes());
+    assert_eq!(ToPlugin::from_bytes(text.as_bytes()), Ok(prepare));
+
+    let launch = ToPlugin::DebugLaunch {
+        request: 5,
+        state: "{\"bin\":\"app\"}".to_owned(),
+    };
+    let text = r#"{"type":"debug_launch","request":5,"state":"{\"bin\":\"app\"}"}"#;
+    assert_eq!(launch.to_bytes().unwrap(), text.as_bytes());
+    assert_eq!(ToPlugin::from_bytes(text.as_bytes()), Ok(launch));
+}
+
+#[test]
+fn a_debugger_answers_with_a_build_or_none_and_the_state_it_wants_back() {
+    let build = FromPlugin::DebugBuild {
+        request: 4,
+        build: Some(DebugBuildStep::new(
+            "cargo",
+            vec!["build".to_owned()],
+            "sub",
+        )),
+        state: "s".to_owned(),
+    };
+    let text = r#"{"type":"debug_build","request":4,"build":{"program":"cargo","args":["build"],"cwd":"sub"},"state":"s"}"#;
+    assert_eq!(build.to_bytes().unwrap(), text.as_bytes());
+    assert_eq!(FromPlugin::from_bytes(text.as_bytes()), Ok(build));
+
+    let none = FromPlugin::DebugBuild {
+        request: 4,
+        build: None,
+        state: String::new(),
+    };
+    assert_eq!(
+        none.to_bytes().unwrap(),
+        br#"{"type":"debug_build","request":4,"state":""}"#
+    );
+    let bare = r#"{"type":"debug_build","request":4}"#;
+    assert_eq!(FromPlugin::from_bytes(bare.as_bytes()), Ok(none));
+}
+
+#[test]
+fn a_build_step_without_arguments_or_a_folder_runs_in_the_root() {
+    let text = r#"{"type":"debug_build","request":1,"build":{"program":"make"}}"#;
+    let Ok(FromPlugin::DebugBuild {
+        build: Some(step), ..
+    }) = FromPlugin::from_bytes(text.as_bytes())
+    else {
+        panic!("not a build");
+    };
+    assert_eq!(step, DebugBuildStep::new("make", Vec::new(), ""));
+}
+
+#[test]
+fn a_debugger_gives_settings_as_text_or_says_why_not() {
+    let settings = FromPlugin::DebugSettings {
+        request: 5,
+        settings: r#"{"mode":"debug"}"#.to_owned(),
+    };
+    let text = r#"{"type":"debug_settings","request":5,"settings":"{\"mode\":\"debug\"}"}"#;
+    assert_eq!(settings.to_bytes().unwrap(), text.as_bytes());
+    assert_eq!(FromPlugin::from_bytes(text.as_bytes()), Ok(settings));
+
+    let failed = FromPlugin::DebugFailed {
+        request: 5,
+        message: "no go.mod above this file".to_owned(),
+    };
+    let text = r#"{"type":"debug_failed","request":5,"message":"no go.mod above this file"}"#;
+    assert_eq!(failed.to_bytes().unwrap(), text.as_bytes());
+    assert_eq!(FromPlugin::from_bytes(text.as_bytes()), Ok(failed));
+}
+
+#[test]
+fn the_run_configuration_comes_with_the_prepare_and_a_missing_one_is_none() {
+    let mut config = DebugConfig::new("app (bin)");
+    let mut target = DebugTarget::new("bin", "app", "app", "/p/Cargo.toml");
+    target.features = vec!["cli".to_owned()];
+    target.directory = "/p/target".to_owned();
+    config.target = Some(target);
+    config.args = vec!["--x".to_owned()];
+    config.env = vec!["A=1".to_owned()];
+    config.cwd = "/p".to_owned();
+    config.release = true;
+    let prepare = ToPlugin::DebugPrepare {
+        request: 1,
+        file: "src/main.rs".to_owned(),
+        root: "/p".to_owned(),
+        platform: "windows-x86_64".to_owned(),
+        config: Some(Box::new(config)),
+    };
+
+    let bytes = prepare.to_bytes().unwrap();
+
+    assert_eq!(ToPlugin::from_bytes(&bytes), Ok(prepare));
+    let text = String::from_utf8(bytes).unwrap();
+    assert!(text.contains(r#""target":{"kind":"bin","name":"app","package":"app","manifest":"/p/Cargo.toml","features":["cli"],"directory":"/p/target"}"#), "{text}");
+    let bare = r#"{"type":"debug_prepare","request":1,"file":"a.go"}"#;
+    assert!(matches!(
+        ToPlugin::from_bytes(bare.as_bytes()),
+        Ok(ToPlugin::DebugPrepare { config: None, .. })
+    ));
 }

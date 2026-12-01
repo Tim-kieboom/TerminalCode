@@ -453,6 +453,9 @@ impl Tree {
 #[derive(Debug, Default)]
 pub(crate) struct DebugData {
     pub(crate) status: Status,
+    /// What debugs: the plugin and the adapter it starts (`rust-debug: lldb-dap`), shown next
+    /// to the status so that the user can tell which one runs when more than one could.
+    pub(crate) debugger: String,
     pub(crate) frames: Vec<Frame>,
     pub(crate) selected_frame: usize,
     pub(crate) tree: Tree,

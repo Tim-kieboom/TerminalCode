@@ -116,6 +116,10 @@ pub(crate) struct PluginRecord {
     /// they decided; a plugin that comes to want to run more is asked about again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub run: Vec<String>,
+    /// The adapter (`command` of its `[debugger]`) the user was shown when they decided; a
+    /// plugin whose adapter changes is asked about again. Empty for a plugin with no debugger.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub adapter: String,
     /// Where its view goes; `None` until the user chose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,

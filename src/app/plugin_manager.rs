@@ -28,6 +28,10 @@ pub(super) struct Manager {
     pub(super) stopped: HashMap<Box<str>, String>,
     /// Plugins whose user has to be asked before they run.
     pub(super) waiting: VecDeque<Box<str>>,
+    /// Tests turn the plugins that ship with the editor on when they want them (a test that
+    /// does not is the editor with none of them, so what it checks does not depend on them).
+    #[cfg(test)]
+    pub(super) bundled_in_tests: bool,
     /// The plugin that was chosen in the list when it closed to ask a question: the
     /// list comes back, with it chosen, when the questions are answered.
     pub(super) return_to: Option<Box<str>>,
@@ -97,6 +101,9 @@ pub(super) fn describe(capability: Capability, file_types: &[String], run: &[Str
         Capability::DebugStart => {
             "start programs under the debugger, in a project folder you trust (this runs code of the project)"
         }
+        Capability::DebugAdapter => {
+            "be the debugger of some files: the program it names starts under the debugger, with settings the plugin gives, in a project folder you trust (this runs code of the project)"
+        }
         Capability::PluginCall => "ask other plugins to do things, and hear their answers",
         Capability::PluginServe => {
             "be asked by other plugins to do things, with everything this plugin is allowed to do"
@@ -135,7 +142,9 @@ pub(super) fn covers(record: &PluginRecord, installed: &Installed) -> bool {
         .run
         .iter()
         .all(|pattern| record.run.iter().any(|shown| shown == pattern.as_str()));
-    capabilities && file_types && thread && run
+    // An adapter the user was not shown is a new program to start.
+    let adapter = shown_adapter(installed) == record.adapter;
+    capabilities && file_types && thread && run && adapter
 }
 
 /// What a plugin asks that is not a capability, for the question: a thread of its own.
@@ -153,6 +162,37 @@ pub(super) fn extra_asks(installed: &Installed) -> Vec<String> {
             language.name
         ));
     }
+    if let Some(debugger) = &installed.manifest.debugger {
+        let files: Vec<String> = debugger
+            .extensions
+            .iter()
+            .map(|extension| format!(".{extension}"))
+            .collect();
+        let origin = match debugger.assets.is_empty() {
+            true => "a program already on your machine".to_owned(),
+            false => format!(
+                "a program the installer downloads, checked against a hash its manifest gives (for {})",
+                debugger
+                    .assets
+                    .iter()
+                    .map(|asset| asset.platform.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
+        let talks = match debugger.transport {
+            crate::plugin_api::Transport::Stdio => "",
+            crate::plugin_api::Transport::Socket => {
+                " (it dials back to the editor on a local socket only you can reach)"
+            }
+        };
+        asks.push(format!(
+            "debug files ending in {} by starting `{}`, {origin}{talks}, and may keep only these launch settings: {}",
+            files.join(", "),
+            shown_adapter(installed),
+            debugger.launch_keys.join(", ")
+        ));
+    }
     if installed.manifest.thread == Thread::Own {
         asks.push(
             "run on a thread of its own, and use a lot of processor time when it has a lot to do"
@@ -160,6 +200,17 @@ pub(super) fn extra_asks(installed: &Installed) -> Vec<String> {
         );
     }
     asks
+}
+
+/// The adapter of `installed` as the user is shown it: its command, or nothing for a plugin with
+/// no debugger.
+pub(super) fn shown_adapter(installed: &Installed) -> String {
+    installed
+        .manifest
+        .debugger
+        .as_ref()
+        .map(|debugger| debugger.command_on(crate::plugin_api::system()).join(" "))
+        .unwrap_or_default()
 }
 
 /// The commands of `installed` as the user is shown them, as the manifest writes them.
@@ -195,7 +246,7 @@ impl App {
         let Some(dir) = self.plugins_dir() else {
             return;
         };
-        self.plugins.manager.found = manifest::scan(&dir, Host::THIS);
+        self.rescan_plugin_folder(&dir);
         let found = self.plugins.manager.found.clone();
         for entry in found {
             match entry {
@@ -214,8 +265,68 @@ impl App {
         self.ask_about_next_plugin();
     }
 
+    /// Looks at the plugins folder again: what is in it, and the plugins that ship with the editor.
+    pub(super) fn rescan_plugin_folder(&mut self, dir: &std::path::Path) {
+        self.plugins.manager.found = manifest::scan(dir, Host::THIS);
+        self.add_bundled_plugins(dir);
+    }
+
+    /// Adds the plugins that ship with the editor to what was found, except one that a folder of
+    /// the user's has the id of (that one takes its place).
+    fn add_bundled_plugins(&mut self, plugins_dir: &std::path::Path) {
+        if !self.bundled_plugins_wanted() {
+            return;
+        }
+        for bundled in crate::plugins::bundled::ALL {
+            let judged =
+                manifest::read_bundled(bundled.manifest, bundled.module, plugins_dir, Host::THIS);
+            match judged {
+                Ok(installed) => {
+                    let taken = self.plugins.manager.found.iter().any(|found| match found {
+                        Ok(other) => other.id() == installed.id(),
+                        Err((folder, _)) => folder == installed.id(),
+                    });
+                    if !taken {
+                        self.plugins.manager.found.push(Ok(installed));
+                    }
+                }
+                // A manifest of the editor's own that is not good is a mistake of the editor's.
+                Err(error) => self.state.notify_error(format!(
+                    "a plugin that ships with the editor is broken: {error}"
+                )),
+            }
+        }
+    }
+
+    fn bundled_plugins_wanted(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.plugins.manager.bundled_in_tests
+        }
+        #[cfg(not(test))]
+        {
+            true
+        }
+    }
+
+    /// Turns the plugins that ship with the editor on in tests that want them.
+    #[cfg(test)]
+    pub(crate) fn with_bundled_plugins(mut self) -> Self {
+        self.plugins.manager.bundled_in_tests = true;
+        self
+    }
+
     fn start_if_turned_on(&mut self, installed: Installed) {
-        let Some(record) = self.saved_plugin(installed.id()) else {
+        let record = self.saved_plugin(installed.id());
+        // A plugin that ships with the editor is on unless the user turned it off, and is not asked
+        // about: what it may do is what the editor does for them.
+        if installed.bundled.is_some() {
+            if record.is_none_or(|record| record.enabled) {
+                self.allow_plugin(installed.id());
+            }
+            return;
+        }
+        let Some(record) = record else {
             return;
         };
         if !record.enabled {
@@ -229,6 +340,18 @@ impl App {
                 .waiting
                 .push_back(installed.id().into()),
         }
+    }
+
+    /// The plugin as the manager has it, for tests.
+    #[cfg(test)]
+    pub(crate) fn installed_plugin_for_test(&self, id: &str) -> Option<&Installed> {
+        self.plugins.manager.installed(id)
+    }
+
+    /// Whether the plugin runs, for tests.
+    #[cfg(test)]
+    pub(crate) fn plugin_is_running(&self, id: &str) -> bool {
+        self.plugins.manager.is_running(id)
     }
 
     /// Reads the module and starts it with what it declared.
@@ -258,6 +381,9 @@ impl App {
                 installed.manifest.thread,
                 installed.run.clone(),
             );
+            if let Some(debugger) = &installed.manifest.debugger {
+                runtime.set_debugger(id, debugger.launch_keys.clone());
+            }
         }
         self.plugins.manager.running.insert(id.into());
         self.plugins.manager.stopped.remove(id);
@@ -374,6 +500,7 @@ impl App {
                 file_types: shown_file_types(&installed),
                 own_thread: installed.manifest.thread == Thread::Own,
                 run: shown_run(&installed),
+                adapter: shown_adapter(&installed),
                 place: self.saved_plugin(id).and_then(|record| record.place),
             },
         );
@@ -421,6 +548,10 @@ impl App {
             self.state.notify(format!("no plugin named {id}"));
             return;
         };
+        if installed.bundled.is_some() {
+            self.allow_plugin(id);
+            return;
+        }
         match self.saved_plugin(id) {
             // Asked before, about all it asks for now: no need to ask again.
             Some(record) if covers(&record, &installed) => {
@@ -428,6 +559,7 @@ impl App {
                     id,
                     PluginRecord {
                         run: Vec::new(),
+                        adapter: String::new(),
                         enabled: true,
                         ..record
                     },
