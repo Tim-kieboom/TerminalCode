@@ -63,14 +63,6 @@ struct Waiting {
     step: Step,
 }
 
-/// What a run is for: the program is run, or handed to a debugger.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum Purpose {
-    #[default]
-    Run,
-    Debug,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     /// For the list of configurations.
@@ -90,7 +82,6 @@ struct Build {
     generation: u64,
     cancel: Arc<AtomicBool>,
     feeder: Feeder,
-    purpose: Purpose,
 }
 
 /// What Run keeps.
@@ -102,8 +93,6 @@ pub(super) struct Runs {
     /// What the user chose in this run of the editor (see `run_picker.rs`).
     pub(super) active: Option<ConfigId>,
     waiting: Option<Waiting>,
-    /// What the run that is starting is for.
-    purpose: Purpose,
     builds: HashMap<ConfigId, Build>,
     generation: u64,
     /// The program that is cargo; tests use a stand-in.
@@ -112,6 +101,8 @@ pub(super) struct Runs {
     opener: Option<String>,
     /// The files changed while the list was being worked out: it is worked out again.
     stale: bool,
+    /// Debug was pressed before the list was worked out: it starts when it is there.
+    debug_when_listed: bool,
     /// The picker was asked for while the list was being worked out: it opens when it is there.
     pub(super) picker_wanted: bool,
     /// The configurations of the rows of the picker that is open, in order.
@@ -125,31 +116,39 @@ impl App {
             self.debug_continue();
             return;
         }
-        self.begin_run(Purpose::Run);
+        self.begin_run();
     }
 
-    /// "Debug: Start": builds the active configuration and runs it under the debugger.
+    /// "Debug: Start": a plugin that is the debugger of the file in front, or of the programs of
+    /// the project, takes it from here (see `debug_plugin.rs`). The programs are worked out when the
+    /// editor starts and when `Cargo.toml` changes; a Debug that comes before they are known waits
+    /// for them.
     pub(super) fn debug_start(&mut self) {
         if self.debug_active() || self.debug_starting() {
             self.state
                 .notify("a debug session is going: stop it first (ctrl+k x)");
             return;
         }
-        // A plugin that is the debugger of the file in front takes it from here; the rest is
-        // debugged as the project's own binaries and examples.
+        if self.runs.list.is_none() {
+            self.runs.debug_when_listed = true;
+            self.refresh_run_list();
+            return;
+        }
         match self.debugger_for_start() {
             Ok(Some((plugin, config))) => self.start_plugin_session(&plugin, config),
-            Ok(None) => self.begin_run(Purpose::Debug),
+            Ok(None) => {
+                let why = self.no_debugger_for_start();
+                self.state.notify(why);
+            }
             Err(why) => self.state.notify_error(why),
         }
     }
 
-    fn begin_run(&mut self, purpose: Purpose) {
+    fn begin_run(&mut self) {
         if self.runs.waiting.is_some() {
             self.state.notify("a run is starting already");
             return;
         }
-        self.runs.purpose = purpose;
         self.runs.waiting = Some(Waiting {
             config: None,
             step: Step::List,
@@ -310,6 +309,9 @@ impl App {
         if std::mem::take(&mut self.runs.picker_wanted) {
             self.open_run_picker();
         }
+        if std::mem::take(&mut self.runs.debug_when_listed) {
+            self.debug_start();
+        }
         self.advance_run();
     }
 
@@ -425,14 +427,13 @@ impl App {
         let Some(config) = config.cloned() else {
             return false;
         };
-        let purpose = self.runs.purpose;
-        self.start_run(&config, purpose);
+        self.start_run(&config);
         false
     }
 
     // --- starting ---
 
-    fn start_run(&mut self, config: &RunConfig, purpose: Purpose) {
+    fn start_run(&mut self, config: &RunConfig) {
         let Some(events) = self.background.sender() else {
             self.state
                 .notify_error("running needs the event loop, which is not running");
@@ -446,11 +447,7 @@ impl App {
                 if !self.place_run_tab(config, session) {
                     return;
                 }
-                self.start_build(config, feeder, events, purpose);
-            }
-            What::Command(_) | What::Open(_) if purpose == Purpose::Debug => {
-                self.state
-                    .notify("only a binary or an example of cargo can be debugged");
+                self.start_build(config, feeder, events);
             }
             What::Command(program) => {
                 let spawned = self.spawn_program(config, program, Vec::new(), rows, columns);
@@ -551,13 +548,7 @@ impl App {
     }
 
     /// Starts `cargo build` for the target of `config` in a thread.
-    fn start_build(
-        &mut self,
-        config: &RunConfig,
-        feeder: Feeder,
-        events: Sender<Event>,
-        purpose: Purpose,
-    ) {
+    fn start_build(&mut self, config: &RunConfig, feeder: Feeder, events: Sender<Event>) {
         let What::Cargo(target) = config.what() else {
             return;
         };
@@ -570,7 +561,6 @@ impl App {
                 generation,
                 cancel: Arc::clone(&cancel),
                 feeder: feeder.clone(),
-                purpose,
             },
         );
         let spec = BuildSpec {
@@ -613,11 +603,6 @@ impl App {
         };
         let said = match outcome {
             BuildOutcome::Cancelled => return,
-            BuildOutcome::Built(program) if build.purpose == Purpose::Debug => {
-                // The program is started by the debugger, in this tab, when it asks.
-                self.start_debug(&config, program, build.feeder);
-                return;
-            }
             BuildOutcome::Built(program) => {
                 let program = program.display().to_string();
                 let spawned =

@@ -21,6 +21,45 @@ use crate::event::Event;
 use crate::event::action::Action;
 use crate::persist::saved_state::SavedState;
 
+/// The id of the plugin that debugs in the tests of the session.
+pub(super) const FAKE_DEBUGGER: &str = "fakedbg";
+
+/// Puts the plugin of [`fake_debugger`](crate::plugins::fixtures::fake_debugger) in the plugins
+/// folder of `config`, turned on, giving the adapter the program of the rig (`program.sh`), as
+/// the editor itself used to.
+fn install_fake_debugger(config: &tempfile::TempDir, root: &Path, saved: &mut SavedState) {
+    use crate::persist::saved_state::PluginRecord;
+    use crate::plugins::fixtures::{FAKE_DEBUGGER_MANIFEST, fake_debugger};
+    let folder = config.path().join("plugins").join(FAKE_DEBUGGER);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("manifest.toml"),
+        format!(
+            "id = \"{FAKE_DEBUGGER}\"\nversion = \"0.1.0\"\nabi = \"1.16\"\nwasm = \"plugin.wasm\"\nview = false\n{FAKE_DEBUGGER_MANIFEST}"
+        ),
+    )
+    .unwrap();
+    let settings = json!({
+        "program": root.join("program.sh"),
+        "args": [],
+        "cwd": root,
+        "env": [],
+        "stopOnEntry": false,
+        "runInTerminal": true,
+    })
+    .to_string();
+    fs::write(folder.join("plugin.wasm"), fake_debugger(&settings)).unwrap();
+    saved.set_plugin(
+        FAKE_DEBUGGER,
+        PluginRecord {
+            enabled: true,
+            capabilities: vec!["debug.adapter".to_owned()],
+            adapter: "fake-adapter".to_owned(),
+            ..PluginRecord::default()
+        },
+    );
+}
+
 /// What the stand-in cargo and the program do.
 pub(super) struct Setup {
     /// What `cargo build` prints on its standard error, and how long it takes.
@@ -76,6 +115,20 @@ pub(super) fn rig(setup: Setup) -> Rig {
 
 /// The rig, with `adapter` to start the debugger with when there is one.
 pub(super) fn rig_with(setup: Setup, adapter: Option<crate::app::debug::Adapter>) -> Rig {
+    rig_built(setup, adapter, false)
+}
+
+/// [`rig_with`] for a test of the debug session: the plugin that debugs `.rs` files is there too,
+/// and gives the adapter the settings the program is started with.
+pub(super) fn rig_with_debugger(setup: Setup, adapter: crate::app::debug::Adapter) -> Rig {
+    rig_built(setup, Some(adapter), true)
+}
+
+fn rig_built(
+    setup: Setup,
+    adapter: Option<crate::app::debug::Adapter>,
+    with_debugger: bool,
+) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     fs::write(root.join("a.txt"), "alpha\n").unwrap();
@@ -132,6 +185,11 @@ pub(super) fn rig_with(setup: Setup, adapter: Option<crate::app::debug::Adapter>
     if setup.trusted {
         saved.trust(&root.to_string_lossy());
     }
+    // A test of the session debugs through a plugin that is the debugger of `.rs` files and gives
+    // the adapter the settings the program is started with.
+    if with_debugger {
+        install_fake_debugger(&config, &root, &mut saved);
+    }
     let stand_in = root.join("cargo.sh");
     let cargo = setup.cargo.unwrap_or(stand_in.to_str().unwrap());
     let (mut app, events) = app_in(&root, &config, saved, cargo);
@@ -161,11 +219,12 @@ fn app_in(
     let mut state = AppState::default();
     state.open_project(root).unwrap();
     let (tx, events) = mpsc::channel(1024);
+    // The plugins are started when the events are given, so the rest comes first.
     let app = App::new(state)
-        .with_events(tx)
         .with_config_dir(Some(config.path().to_path_buf()))
         .with_saved_state(saved)
-        .with_cargo(cargo);
+        .with_cargo(cargo)
+        .with_events(tx);
     (app, events)
 }
 
@@ -1018,8 +1077,9 @@ fn an_open_entry_cannot_be_debugged() {
     let mut rig = rig_that_opens("Docs");
 
     rig.app.run_action(Action::Debug);
-    rig.wait_for("the refusal", |rig| rig.said_has("can be debugged"));
+    rig.wait_for("the refusal", |rig| rig.said_has("nothing to debug"));
 
+    // Nothing is opened: an entry that opens a file is not a program.
     assert_eq!(rig.read("opened.txt"), "");
 }
 

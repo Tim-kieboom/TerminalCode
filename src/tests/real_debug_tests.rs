@@ -1,15 +1,12 @@
-//! The editor debugging a real project with the real `lldb-dap`: ignored unless asked for. Once
-//! the way it was built first (the editor builds with cargo and starts the adapter), once through
-//! the Rust debugger that ships with the editor (a plugin: it asks for the build, the editor runs it
-//! in the tab, and the plugin gives the settings of the adapter); both go through the same walk.
+//! The editor debugging a real project with the real `lldb-dap`, through the Rust debugger that
+//! ships with the editor (a plugin: it asks for the build, the editor runs it in the tab, and the
+//! plugin gives the settings of the adapter): ignored unless asked for.
 //!
 //! ```text
-//! TRCODE_DEBUG_ADAPTER=/path/to/lldb-dap cargo test -p terminal_code real_debug -- --ignored
-//! cargo test -p terminal_code the_rust_debugger_that_ships -- --ignored
+//! cargo test -p terminal_code --lib real_debug_tests -- --ignored
 //! ```
 //!
-//! They need `cargo` too, and `lldb-dap` (LLVM) on the `PATH` (or, for the first, named by the
-//! variable).
+//! They need `cargo` too, and `lldb-dap` (LLVM) on the `PATH` (or named by `TRCODE_DEBUG_ADAPTER`).
 
 #![cfg(unix)]
 
@@ -29,7 +26,7 @@ const MAIN: &str = "fn main() {\n    let mut total = 0;\n    for i in 1..=3 {\n 
 /// The line of `total += i`, from 0.
 const BREAKPOINT: usize = 3;
 
-fn project(bundled: bool) -> Rig {
+fn project() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     fs::create_dir(root.join("src")).unwrap();
@@ -43,15 +40,12 @@ fn project(bundled: bool) -> Rig {
     let mut state = AppState::default();
     state.open_project(&root).unwrap();
     let (tx, events) = mpsc::channel(1024);
-    let mut app = App::new(state);
+    // Debugging runs the code of the project, which the user trusts first (the folder is asked
+    // about, and the question is tested on its own).
     let mut saved = SavedState::default();
-    if bundled {
-        app = app.with_bundled_plugins();
-        // Debugging runs the code of the project, which the user trusts first (the folder is asked
-        // about, and the question is tested on its own).
-        saved.trust(&root.to_string_lossy());
-    }
-    let app = app
+    saved.trust(&root.to_string_lossy());
+    let app = App::new(state)
+        .with_bundled_plugins()
         .with_config_dir(Some(config.path().to_path_buf()))
         .with_saved_state(saved)
         .with_events(tx);
@@ -68,15 +62,9 @@ fn project(bundled: bool) -> Rig {
 }
 
 #[test]
-#[ignore = "needs cargo and lldb-dap: TRCODE_DEBUG_ADAPTER=/path/to/lldb-dap"]
-fn the_editor_debugs_a_real_cargo_project_with_the_real_lldb_dap() {
-    walk_through(&mut project(false));
-}
-
-#[test]
 #[ignore = "needs cargo and lldb-dap on the PATH"]
 fn the_rust_debugger_that_ships_with_the_editor_debugs_a_real_cargo_project() {
-    let mut rig = project(true);
+    let mut rig = project();
     rig.wait_for("the Rust debugger", |rig| {
         rig.app.plugin_is_running("rust-debug")
     });
@@ -194,7 +182,7 @@ fn walk_through(rig: &mut Rig) {
 #[test]
 #[ignore = "needs cargo and lldb-dap on the PATH"]
 fn a_real_build_error_is_in_the_tab_and_no_session_starts() {
-    let mut rig = project(true);
+    let mut rig = project();
     fs::write(
         rig.root.join("src/main.rs"),
         "fn main() {\n    let x: u32 = \"no\";\n}\n",

@@ -124,6 +124,34 @@ impl App {
         })
     }
 
+    /// What Debug says when no plugin debugs what it would start: the kind of file it looked at,
+    /// and where to find a debugger.
+    pub(super) fn no_debugger_for_start(&self) -> String {
+        let extension = self
+            .effective_config()
+            .filter(|config| config.is_available())
+            .and_then(|config| match config.what() {
+                What::Cargo(target) => target.source().extension(),
+                _ => None,
+            })
+            .or_else(|| {
+                self.state
+                    .editor()
+                    .buffer()
+                    .path()
+                    .and_then(|path| path.extension())
+            })
+            .map(|extension| extension.to_string_lossy().into_owned());
+        match extension {
+            Some(extension) => format!(
+                "no debugger turned on for .{extension} files: install or turn one on in Plugins: Manage"
+            ),
+            None => {
+                "nothing to debug: open a file, or choose a program with the Run picker".to_owned()
+            }
+        }
+    }
+
     /// Which plugin the Debug key would hand the file in front to, for tests.
     #[cfg(test)]
     pub(crate) fn debugger_for_start_for_test(&self) -> Result<Option<(Box<str>, bool)>, String> {

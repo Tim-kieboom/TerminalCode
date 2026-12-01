@@ -436,16 +436,14 @@ fn two_plugins_that_debug_the_same_files_are_named_and_neither_is_chosen() {
 
     rig.app.run_action(Action::Debug);
 
-    assert!(
-        rig.said_has("more than one plugin debugs .go files (alpha, beta)"),
-        "{:?}",
-        rig.said()
-    );
+    rig.wait_for("the message", |rig| {
+        rig.said_has("more than one plugin debugs .go files (alpha, beta)")
+    });
     assert_eq!(started_count(&started), 0);
 }
 
 #[test]
-fn a_file_no_plugin_debugs_is_left_to_the_projects_own_binaries() {
+fn a_file_no_plugin_debugs_says_where_to_get_a_debugger() {
     let mut rig = one(BUILD, SETTINGS, MANIFEST, scripted(|_| {}));
     fs::write(rig.root.join("notes.txt"), "x\n").unwrap();
     rig.app
@@ -456,8 +454,12 @@ fn a_file_no_plugin_debugs_is_left_to_the_projects_own_binaries() {
 
     rig.app.run_action(Action::Debug);
 
-    // Nothing asked the plugin: the project has no cargo target, which is what Debug says.
-    rig.wait_for("the message", |rig| rig.said_has("nothing to run"));
+    // Nothing asked the plugin: no plugin debugs `.txt` files, and Debug says where to get one.
+    rig.wait_for("the message", |rig| {
+        rig.said_has(
+            "no debugger turned on for .txt files: install or turn one on in Plugins: Manage",
+        )
+    });
     assert!(!plugin_heard(&rig).contains("debug_prepare"));
 }
 

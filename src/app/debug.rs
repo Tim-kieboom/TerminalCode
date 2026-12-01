@@ -25,7 +25,7 @@ use crate::dap::{
     Variable, VariablesArguments, VariablesResponse,
 };
 use crate::event::Event;
-use crate::launch::{ConfigId, RunConfig, What, run_env};
+use crate::launch::{ConfigId, RunConfig};
 use crate::pty::{Feeder, Session, Shell, SpawnConfig};
 use crate::ui::ComponentKind;
 
@@ -258,11 +258,20 @@ impl App {
         self.debug.session.is_some()
     }
 
-    /// Starts the adapter and the session for `config`, whose program is built at `program`.
-    pub(super) fn start_debug(&mut self, config: &RunConfig, program: PathBuf, feeder: Feeder) {
-        let adapter = self.debug.adapter.clone().unwrap_or_else(default_adapter);
+    /// Starts `lldb-dap` and the session for a program that is built already, which a plugin
+    /// hands over (the `Debug` message of plugin API 1.11, for a test). This is the one place the
+    /// editor still starts an adapter itself: what the Debug key starts goes through the plugin that
+    /// is the debugger of the file (see `debug_plugin.rs`).
+    pub(super) fn start_native_debug(
+        &mut self,
+        config: &RunConfig,
+        program: PathBuf,
+        feeder: Feeder,
+    ) {
+        self.debug.by_debugger = false;
+        let adapter = self.debug.adapter.clone().unwrap_or_else(native_adapter);
         let launch = self
-            .launch_arguments(config, &program)
+            .native_launch_arguments(config, &program)
             .map_err(str::to_owned);
         self.begin_session(config.id(), adapter, "lldb-dap", launch, feeder);
     }
@@ -344,7 +353,7 @@ impl App {
 
     /// The arguments of `launch` for `lldb-dap`: the program, how it is run, and that the client
     /// starts it in a terminal.
-    fn launch_arguments(
+    fn native_launch_arguments(
         &self,
         config: &RunConfig,
         program: &std::path::Path,
@@ -355,19 +364,11 @@ impl App {
             Some(folder) => root.join(folder),
             None => root,
         };
-        let mut env: Vec<String> = match config.what() {
-            What::Cargo(target) => run_env(target)
-                .into_iter()
-                .map(|(name, value)| format!("{name}={value}"))
-                .collect(),
-            _ => Vec::new(),
-        };
-        env.extend(
-            expanded
-                .env
-                .iter()
-                .map(|(name, value)| format!("{name}={value}")),
-        );
+        let env: Vec<String> = expanded
+            .env
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
         Ok(json!({
             "program": program,
             "args": expanded.args,
@@ -1148,7 +1149,7 @@ enum Control {
 }
 
 /// Starts the adapter as a program: `lldb-dap`, or what `TRCODE_DEBUG_ADAPTER` names.
-fn default_adapter() -> Adapter {
+fn native_adapter() -> Adapter {
     Arc::new(|wake| {
         let program =
             std::env::var("TRCODE_DEBUG_ADAPTER").unwrap_or_else(|_| "lldb-dap".to_owned());

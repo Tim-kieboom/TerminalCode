@@ -105,6 +105,13 @@ impl Echo {
         self
     }
 
+    /// Sends `request` when every byte of the message it is sent that is named (`place`, `value`)
+    /// is as named.
+    pub(crate) fn asks_when(mut self, when: &[(u32, u8)], request: &str) -> Self {
+        self.push(when.to_vec(), Then::Send(request.to_owned()));
+        self
+    }
+
     /// Sends `request` when the byte of the message it is sent at `at` is `byte`
     /// (the type of the message starts at 9).
     pub(crate) fn asks_on_byte(mut self, at: u32, byte: u8, request: &str) -> Self {
@@ -265,3 +272,31 @@ fn data(at: u32, text: &str) -> String {
         text.replace('\\', "\\\\").replace('"', "\\\"")
     )
 }
+
+/// A plugin that is the debugger of `.rs` files and answers the calls of the first two sessions it
+/// is asked to start (their calls are numbered from 1 by the editor, in the order they are made):
+/// no build, and `settings` (the text of a JSON object) as the settings of the adapter. A debugger
+/// for the tests of the session, whose adapter is the one the test gives the editor.
+pub(crate) fn fake_debugger(settings: &str) -> Vec<u8> {
+    // `{"type":"debug_prepare","request":N` has its number at 34 and `debug_launch` at 33, and the
+    // two differ at their seventh letter, which is at 15.
+    let mut echo = Echo::new(First::Echo);
+    for session in 1..=2u8 {
+        let prepare = serde_json::json!({
+            "type": "debug_build", "request": session, "state": "S",
+        })
+        .to_string();
+        let launch = serde_json::json!({
+            "type": "debug_settings", "request": session, "settings": settings,
+        })
+        .to_string();
+        let number = b'0' + session;
+        echo = echo
+            .asks_when(&[(15, b'p'), (34, number)], &prepare)
+            .asks_when(&[(15, b'l'), (33, number)], &launch);
+    }
+    echo.build()
+}
+
+/// The manifest of [`fake_debugger`], to put after the header of a manifest.
+pub(crate) const FAKE_DEBUGGER_MANIFEST: &str = "capabilities = [\"debug.adapter\"]\n[debugger]\nextensions = [\"rs\"]\ncommand = [\"fake-adapter\"]\nlaunch_keys = [\"program\", \"args\", \"cwd\", \"env\", \"stopOnEntry\", \"runInTerminal\"]\n";
