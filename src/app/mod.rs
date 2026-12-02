@@ -292,6 +292,7 @@ impl App {
                 self.formatting_step();
                 self.run_step();
                 self.debug_forget_stale();
+                self.debug_starting_tick();
                 if let Err(error) = draw_frame(terminal, &mut self) {
                     // A terminal that is gone fails here before anything else notices.
                     self.hang_up();

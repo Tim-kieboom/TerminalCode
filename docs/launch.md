@@ -168,3 +168,27 @@ open = "${file}"
 ```
 
 See also "Run configurations and a debugger" in `design.md` for the reasoning behind these choices.
+
+## Debugging a file: `[[debug]]`
+
+A debugger is a plugin (the Rust one ships with the editor; Python and Go ones are plugins of their own). A binary or an example of cargo takes its arguments, variables and folder from its `[[run]]` entry; a file that a plugin debugs by itself (a `.py` or `.go` file) has no such entry, so `[[debug]]` says how it is debugged. It applies by itself when the file is debugged (`ctrl+k g` or `f5` while a session is not going): there is no picker and nothing changes in the Run list.
+
+```toml
+[[debug]]
+file = "tools/*.py"
+args = ["--fast", "${file}"]
+env = { MODE = "test" }
+cwd = "tools"
+debugger = "python-debug"
+settings = { justMyCode = false }
+```
+
+| Key | Meaning |
+|---|---|
+| `file` | Required. The files it is for: a path from the project, or a glob. `*` is any text inside one part of the path, `**` is any text across parts (`a/**/b` is also `a/b`), `?` is one character that is not `/`. Case matters. |
+| `args`, `env`, `cwd` | As for a run entry, with `${file}` and `${workspaceFolder}`: the plugin is told them as the run configuration, and gives them to the program. |
+| `debugger` | The id of the plugin to debug with. It settles two plugins that debug the same kind of file (without it that is an error naming both), and must be one that is turned on. |
+| `settings` | A table of settings of the adapter that replace what the plugin gives. Only the keys the plugin's manifest lists (`launch_keys`) count; the others are dropped and named, so a file of a project you cloned cannot set a `buildFlags`-like setting that runs programs. |
+
+The first `[[debug]]` entry whose `file` is for the file being debugged is the one that counts. A problem in one entry is said and the entry is left out. A cargo program ignores `args`, `env` and `cwd` of a `[[debug]]` entry (it is said); `settings` and `debugger` still count. There is no way to start an adapter of your own from this file: the adapter is always the one a plugin's manifest describes, which you saw when you turned the plugin on.
+

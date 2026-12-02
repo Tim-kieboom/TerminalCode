@@ -74,6 +74,7 @@ impl App {
             Notice::Restarted { plugin, reason } => {
                 // A fresh instance knows nothing: it is told about the file again.
                 self.forget_pushed(&plugin);
+                self.debugger_lost(&plugin, &reason);
                 self.state
                     .notify(format!("plugin {plugin} restarted: {reason}"))
             }
@@ -81,6 +82,7 @@ impl App {
                 self.state.notify_error(format!(
                     "plugin {plugin} is off: it failed three times within a minute (last: {reason})"
                 ));
+                self.debugger_lost(&plugin, &reason);
                 self.plugin_stopped_for_failing(&plugin, &reason);
             }
             Notice::Broken { plugin, reason } => self

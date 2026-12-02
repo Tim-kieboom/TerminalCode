@@ -12,7 +12,9 @@ mod list;
 mod target;
 
 pub use build::{ArtifactFinder, build_args, run_env};
-pub use file::{FILE, LaunchFile, NoFile, Places, Problem, TEMPLATE, expand};
+pub use file::{
+    DebugEntry, FILE, LaunchFile, NoFile, Places, Problem, TEMPLATE, expand, glob_matches,
+};
 pub use list::{ConfigId, Expanded, RunConfig, RunList, What};
 pub use target::{IdError, Kind, MetadataError, Target, TargetId, Targets};
 

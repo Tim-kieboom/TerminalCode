@@ -687,3 +687,241 @@ fn a_build_that_cannot_be_started_ends_the_session_saying_so() {
         rig.tab_text().contains("[the build could not be started")
     });
 }
+
+// --- .trcode/launch.toml: how a file is debugged ---
+
+/// A project whose `.trcode/launch.toml` is `launch`, with the plugins, and its programs worked
+/// out (as the editor does when it starts).
+fn with_launch_file(plugins: &[Plugin<'_>], launch: &'static str, adapter: AdapterFactory) -> Rig {
+    let mut rig = rig_with_cargo(plugins, true, adapter, move |root| {
+        fs::create_dir_all(root.join(".trcode")).unwrap();
+        fs::write(root.join(".trcode/launch.toml"), launch).unwrap();
+        fs::create_dir_all(root.join("sub")).unwrap();
+        "cargo".to_owned()
+    });
+    rig.app.load_run_list_for_test();
+    rig.wait_for("the list", |rig| rig.app.run_list_len().is_some());
+    rig
+}
+
+fn hello(manifest: &str) -> Vec<Plugin<'_>> {
+    vec![Plugin {
+        id: "hello",
+        manifest,
+        module: debugger(NOTHING, SETTINGS),
+    }]
+}
+
+#[test]
+fn what_a_debug_entry_says_of_the_run_reaches_the_plugin_with_the_placeholders_filled_in() {
+    let mut rig = with_launch_file(
+        &hello(MANIFEST),
+        "[[debug]]\nfile = \"main.go\"\nargs = [\"--fast\", \"${file}\"]\nenv = { MODE = \"test\", AT = \"${workspaceFolder}\" }\ncwd = \"sub\"\n",
+        scripted(|_| {}),
+    );
+    let root = rig.root.display().to_string();
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the plugin to be told", |rig| {
+        plugin_heard(rig).contains(r#""config":{"name":"main.go""#)
+    });
+    let heard = plugin_heard(&rig);
+    assert!(
+        heard.contains(&format!(r#""args":["--fast","{root}/main.go"]"#)),
+        "{heard}"
+    );
+    assert!(
+        heard.contains(&format!(r#""env":["AT={root}","MODE=test"]"#)),
+        "{heard}"
+    );
+    assert!(heard.contains(&format!(r#""cwd":"{root}/sub""#)), "{heard}");
+}
+
+#[test]
+fn a_glob_in_a_debug_entry_is_for_every_file_it_names() {
+    let mut rig = with_launch_file(
+        &hello(MANIFEST),
+        "[[debug]]\nfile = \"*.go\"\nargs = [\"x\"]\n",
+        scripted(|_| {}),
+    );
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the plugin to be told", |rig| {
+        plugin_heard(rig).contains(r#""args":["x"]"#)
+    });
+}
+
+#[test]
+fn an_entry_for_another_file_changes_nothing_for_this_one() {
+    let mut rig = with_launch_file(
+        &hello(MANIFEST),
+        "[[debug]]\nfile = \"other.go\"\nargs = [\"x\"]\n",
+        scripted(|_| {}),
+    );
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the plugin to be asked", |rig| {
+        plugin_heard(rig).contains("debug_prepare")
+    });
+    assert!(
+        !plugin_heard(&rig).contains("\"config\""),
+        "{}",
+        plugin_heard(&rig)
+    );
+}
+
+#[test]
+fn an_entry_that_names_the_debugger_settles_two_plugins_for_the_same_files() {
+    let plugin = |id| Plugin {
+        id,
+        manifest: MANIFEST,
+        module: debugger(NOTHING, SETTINGS),
+    };
+    let plugins = [plugin("alpha"), plugin("beta")];
+    let mut rig = with_launch_file(
+        &plugins,
+        "[[debug]]\nfile = \"main.go\"\ndebugger = \"beta\"\n",
+        scripted(|_| {}),
+    );
+
+    rig.app.run_action(Action::Debug);
+
+    // `beta` is the one that is asked, and nothing is said of two plugins.
+    rig.wait_for("beta to be asked", |rig| {
+        rig.app
+            .state()
+            .plugin_view(&crate::ui::PluginViewId::new("beta"))
+            .is_some_and(|view| match view.content() {
+                crate::ui::view::ViewNode::Lines(lines) => lines
+                    .first()
+                    .is_some_and(|line| line.text.to_string().contains("debug_prepare")),
+                _ => false,
+            })
+    });
+    assert!(!rig.said_has("more than one plugin"), "{:?}", rig.said());
+}
+
+#[test]
+fn a_debug_entry_that_names_a_plugin_that_is_not_there_says_so() {
+    let mut rig = with_launch_file(
+        &hello(MANIFEST),
+        "[[debug]]\nfile = \"main.go\"\ndebugger = \"nobody\"\n",
+        scripted(|_| {}),
+    );
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the message", |rig| {
+        rig.said_has("the debug entry names `nobody`, which is not a debugger that is turned on")
+    });
+    assert!(!plugin_heard(&rig).contains("debug_prepare"));
+}
+
+#[test]
+fn the_settings_of_a_debug_entry_replace_the_plugins_for_the_keys_it_lists_and_name_the_rest() {
+    let launched = Arc::new(Mutex::new(None));
+    let goes_on = [Plugin {
+        id: "hello",
+        manifest: MANIFEST,
+        module: debugger(NO_BUILD, SETTINGS),
+    }];
+    let mut rig = with_launch_file(
+        &goes_on,
+        "[[debug]]\nfile = \"main.go\"\nsettings = { args = [\"z\"], program = \"/q\", buildFlags = \"-toolexec evil\" }\n",
+        scripted(stopping(Arc::clone(&launched))),
+    );
+
+    rig.app.run_action(Action::Debug);
+    rig.wait_for_status("the stop", is_stopped);
+
+    let (_, launching) = launched.lock().unwrap().clone().unwrap();
+    assert_eq!(launching, json!({ "program": "/q", "args": ["z"] }));
+    assert!(
+        rig.said_has(".trcode/launch.toml, debug entry 1: hello does not allow these settings, so they were dropped: buildFlags"),
+        "{:?}",
+        rig.said()
+    );
+}
+
+#[test]
+fn a_problem_in_a_debug_entry_is_said_when_the_file_is_read_and_the_entry_is_left_out() {
+    let rig = with_launch_file(
+        &hello(MANIFEST),
+        "[[debug]]\nargs = [\"x\"]\n",
+        scripted(|_| {}),
+    );
+
+    assert!(
+        rig.said_has(".trcode/launch.toml: debug entry 1: a `[[debug]]` entry needs a `file`"),
+        "{:?}",
+        rig.said()
+    );
+}
+
+#[test]
+fn what_a_debug_entry_says_of_the_run_of_a_cargo_program_is_left_out_and_said() {
+    let rusty = claiming("rs");
+    let mut rig = rig_with_cargo(
+        &[Plugin {
+            id: "hello",
+            manifest: &rusty,
+            module: debugger(NOTHING, SETTINGS),
+        }],
+        true,
+        scripted(|_| {}),
+        |root| {
+            fs::create_dir_all(root.join(".trcode")).unwrap();
+            fs::write(
+                root.join(".trcode/launch.toml"),
+                "[[debug]]\nfile = \"main.rs\"\nargs = [\"x\"]\n",
+            )
+            .unwrap();
+            cargo_with_a_binary(root)
+        },
+    );
+    rig.app.load_run_list_for_test();
+    rig.wait_for("the run list", |rig| rig.app.run_list_len() == Some(1));
+    let path = rig.root.join("main.rs");
+    fs::write(&path, "x\n").unwrap();
+    rig.app
+        .state_mut()
+        .workspace_mut()
+        .open_path(&path)
+        .unwrap();
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the message", |rig| {
+        rig.said_has("debug entry 1 sets args, env or cwd, which a cargo program takes from its [[run]] entry: left out")
+    });
+    // The plugin is told of the cargo program, with no arguments of the entry.
+    rig.wait_for("the plugin to be told", |rig| {
+        plugin_heard(rig).contains(r#""target":{"kind":"bin""#)
+    });
+    assert!(!plugin_heard(&rig).contains(r#""args":["x"]"#));
+}
+
+#[test]
+fn a_plugin_that_traps_while_the_session_starts_ends_it_at_once() {
+    let trapping = Plugin {
+        id: "hello",
+        manifest: MANIFEST,
+        // Traps when it is asked what to build.
+        module: Echo::new(First::Echo).traps_on_byte(AT_KIND, b'p').build(),
+    };
+    let mut rig = rig(&[trapping], true, scripted(|_| {}));
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("the message", |rig| rig.said_has("hello stopped working"));
+    // Nothing waits for it for thirty seconds: Debug can be pressed again.
+    rig.app.run_action(Action::Debug);
+    assert!(
+        !rig.said_has("a debug session is going"),
+        "{:?}",
+        rig.said()
+    );
+}

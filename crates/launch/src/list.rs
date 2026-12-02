@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
-use crate::file::{FileEntry, LaunchFile, NoFile, Patch, Places, Problem, expand};
+use crate::file::{DebugEntry, FileEntry, LaunchFile, NoFile, Patch, Places, Problem, expand};
 use crate::target::{MetadataError, Target, TargetId, Targets};
 
 /// Which configuration; it is what the editor remembers as the active one. It does not
@@ -234,14 +234,23 @@ pub struct RunList {
     configs: Vec<RunConfig>,
     problems: Vec<Problem>,
     note: Option<String>,
+    /// How files are debugged (the `[[debug]]` entries of the file), in the order of the file.
+    debug: Vec<DebugEntry>,
 }
 
 impl RunList {
+    /// The entry that says how `file` (from the root of the project, with `/`) is debugged: the
+    /// first `[[debug]]` entry of the file that is for it.
+    pub fn debug_entry_for(&self, file: &str) -> Option<&DebugEntry> {
+        self.debug.iter().find(|entry| entry.is_for(file))
+    }
+
     /// Puts the targets cargo found (or why it found none) and the file together. Without
     /// targets the list is the file's entries, and the note says why.
     pub fn build(targets: Result<&Targets, &MetadataError>, file: &LaunchFile) -> Self {
         let mut list = Self {
             problems: file.problems().to_vec(),
+            debug: file.debug_entries().to_vec(),
             ..Self::default()
         };
         let mut detected: Vec<RunConfig> = Vec::new();

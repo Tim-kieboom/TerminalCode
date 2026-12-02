@@ -184,3 +184,33 @@ fn a_test_file_debugs_the_tests_of_its_package_in_test_mode() {
     assert!(top.name.contains("TestSum"), "{top:?}");
     assert_eq!(top.line, 7, "{top:?}");
 }
+
+#[test]
+#[ignore = "needs the plugin's module (TRCODE_PLUGIN_GO_DEBUG_DIR), go and dlv"]
+fn a_debug_entry_of_the_launch_file_gives_the_program_its_arguments_and_variables() {
+    let mut rig = project();
+    fs::write(
+        rig.root.join("main.go"),
+        "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n\tfmt.Println(\"args =\", os.Args[1:], \"mode =\", os.Getenv(\"MODE\"))\n}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(rig.root.join(".trcode")).unwrap();
+    fs::write(
+        rig.root.join(".trcode/launch.toml"),
+        "[[debug]]\nfile = \"*.go\"\nargs = [\"--hello\", \"two words\"]\nenv = { MODE = \"from-launch-toml\" }\n",
+    )
+    .unwrap();
+    rig.app
+        .state_mut()
+        .workspace_mut()
+        .open_path(&rig.root.join("main.go"))
+        .unwrap();
+
+    rig.app.run_action(Action::Debug);
+
+    // Nothing stops: the program runs to its end and says what it was given.
+    rig.wait_for("the program's output", |rig| {
+        let tab = rig.tab_text();
+        tab.contains("args = [--hello two words]") && tab.contains("mode = from-launch-toml")
+    });
+}

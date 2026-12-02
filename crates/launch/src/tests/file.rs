@@ -401,3 +401,203 @@ fn each_example_of_the_template_is_valid_once_it_is_not_commented() {
     assert!(file.problems().is_empty(), "{:?}", problems(&file));
     assert_eq!(file.entries().len(), 3);
 }
+
+// --- [[debug]]: how a file is debugged ---
+
+use crate::{RunList, Targets, glob_matches};
+
+#[test]
+fn a_debug_entry_names_a_file_and_sets_what_the_debugger_is_told() {
+    let file = LaunchFile::parse(
+        r#"
+[[debug]]
+file = "tools/run.py"
+args = ["--fast", "${file}"]
+env = { MODE = "test" }
+cwd = "tools"
+debugger = "python-debug"
+settings = { justMyCode = false, stopOnEntry = true, nested = { a = [1, 2] } }
+"#,
+    );
+
+    assert!(file.problems().is_empty(), "{:?}", problems(&file));
+    let [entry] = file.debug_entries() else {
+        panic!("{:?}", file.debug_entries());
+    };
+    assert_eq!(entry.number, 1);
+    assert_eq!(entry.file, "tools/run.py");
+    assert_eq!(entry.args.as_deref().unwrap(), ["--fast", "${file}"]);
+    assert_eq!(entry.env.as_ref().unwrap()["MODE"], "test");
+    assert_eq!(entry.cwd.as_deref(), Some("tools"));
+    assert_eq!(entry.debugger.as_deref(), Some("python-debug"));
+    assert_eq!(entry.settings["justMyCode"], false);
+    assert_eq!(entry.settings["stopOnEntry"], true);
+    assert_eq!(entry.settings["nested"]["a"][1], 2);
+}
+
+#[test]
+fn a_debug_entry_needs_only_a_file_and_the_rest_is_left_unsaid() {
+    let file = LaunchFile::parse("[[debug]]\nfile = \"a.go\"\n");
+
+    let [entry] = file.debug_entries() else {
+        panic!("{:?}", problems(&file));
+    };
+    assert_eq!(entry.args, None);
+    assert_eq!(entry.env, None);
+    assert_eq!(entry.cwd, None);
+    assert_eq!(entry.debugger, None);
+    assert!(entry.settings.is_empty());
+}
+
+#[test]
+fn a_debug_entry_that_is_not_good_is_said_and_left_out_and_the_rest_count() {
+    let file = LaunchFile::parse(
+        r#"
+[[debug]]
+args = ["x"]
+
+[[debug]]
+file = "/etc/passwd"
+
+[[debug]]
+file = "../outside.py"
+
+[[debug]]
+file = "a.py"
+debugger = "Not An Id"
+
+[[debug]]
+file = "a.py"
+args = ["${nope}"]
+
+[[debug]]
+file = "a.py"
+colour = "red"
+
+[[debug]]
+file = "fine.py"
+"#,
+    );
+
+    assert_eq!(
+        problems(&file),
+        [
+            "debug entry 1: a `[[debug]]` entry needs a `file`",
+            "debug entry 2: `file` is a path from the project with `/` (or a glob), not `/etc/passwd`",
+            "debug entry 3: `file` is a path from the project with `/` (or a glob), not `../outside.py`",
+            "debug entry 4: `debugger` is the id of a plugin (lower case letters, digits, `-` and `_`), not `Not An Id`",
+            "debug entry 5: `${nope}` is not known; only `${file}` and `${workspaceFolder}` are",
+            "debug entry 6: unknown field `colour`, expected one of `file`, `args`, `env`, `cwd`, `debugger`, `settings`",
+        ]
+    );
+    let [entry] = file.debug_entries() else {
+        panic!("{:?}", file.debug_entries());
+    };
+    assert_eq!(entry.file, "fine.py");
+    assert_eq!(entry.number, 7, "numbered as in the file");
+}
+
+#[test]
+fn debug_must_be_a_list_of_tables() {
+    let file = LaunchFile::parse("debug = 3\n");
+
+    assert_eq!(
+        problems(&file),
+        ["`debug` must be a list of `[[debug]]` tables"]
+    );
+}
+
+#[test]
+fn debug_entries_and_run_entries_live_in_one_file() {
+    let file = LaunchFile::parse(
+        "[[run]]\nname = \"Dev\"\ncommand = \"npm\"\n[[debug]]\nfile = \"a.py\"\n",
+    );
+
+    assert!(file.problems().is_empty());
+    assert_eq!(file.entries().len(), 1);
+    assert_eq!(file.debug_entries().len(), 1);
+}
+
+#[test]
+fn a_file_that_is_not_toml_has_no_debug_entries_either() {
+    let file = LaunchFile::parse("[[debug]\n");
+
+    assert!(file.debug_entries().is_empty());
+    assert_eq!(file.problems().len(), 1);
+}
+
+#[test]
+fn the_first_debug_entry_that_is_for_the_file_counts() {
+    let file = LaunchFile::parse(
+        "[[debug]]\nfile = \"tools/*.py\"\nargs = [\"first\"]\n[[debug]]\nfile = \"tools/run.py\"\nargs = [\"second\"]\n",
+    );
+    let targets = Targets::default();
+    let list = RunList::build(Ok(&targets), &file);
+
+    assert_eq!(
+        list.debug_entry_for("tools/run.py")
+            .unwrap()
+            .args
+            .as_deref()
+            .unwrap(),
+        ["first"]
+    );
+    assert!(list.debug_entry_for("other/run.py").is_none());
+    assert!(list.debug_entry_for("tools/sub/run.py").is_none());
+}
+
+#[test]
+fn the_problems_of_debug_entries_are_in_the_list_the_editor_says_them_from() {
+    let file = LaunchFile::parse("[[debug]]\nargs = [\"x\"]\n");
+    let list = RunList::build(Ok(&Targets::default()), &file);
+
+    assert_eq!(list.problems().len(), 1);
+    assert!(list.problems()[0].to_string().starts_with("debug entry 1:"));
+}
+
+#[test]
+fn a_glob_is_a_path_or_stars_and_question_marks() {
+    for (pattern, path, matches) in [
+        ("a.py", "a.py", true),
+        ("a.py", "b.py", false),
+        ("a.py", "dir/a.py", false),
+        ("*.py", "a.py", true),
+        ("*.py", "dir/a.py", false),
+        ("tools/*.py", "tools/run.py", true),
+        ("tools/*.py", "tools/sub/run.py", false),
+        ("**/*.py", "a.py", true),
+        ("**/*.py", "tools/sub/run.py", true),
+        ("tools/**", "tools/a/b/c.py", true),
+        ("tools/**", "tool/a.py", false),
+        ("a/**/b.py", "a/b.py", true),
+        ("a/**/b.py", "a/x/y/b.py", true),
+        ("a/**/b.py", "a/x/y/c.py", false),
+        ("?.py", "a.py", true),
+        ("?.py", "ab.py", false),
+        ("?.py", "/.py", false),
+        ("run.*", "run.py", true),
+        ("run.*", "run", false),
+        ("*", "", true),
+        ("", "", true),
+        ("", "a", false),
+        ("A.py", "a.py", false),
+        ("*a*b*", "xaxbx", true),
+        ("*a*b*", "xbxax", false),
+    ] {
+        assert_eq!(glob_matches(pattern, path), matches, "{pattern} on {path}");
+    }
+}
+
+#[test]
+fn a_glob_with_many_stars_does_not_take_forever_on_a_path_that_does_not_match() {
+    let started = std::time::Instant::now();
+
+    let found = glob_matches("*a*a*a*a*a*a*a*a*a*a*b", &"a".repeat(40));
+
+    assert!(!found);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+}

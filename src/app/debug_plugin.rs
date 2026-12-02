@@ -25,7 +25,7 @@ use super::debug::{Adapter, PLUGIN_CONFIG};
 use super::run::tab_wake;
 use crate::dap::Client;
 use crate::event::Event;
-use crate::launch::{ConfigId, RunConfig, What};
+use crate::launch::{ConfigId, DebugEntry, RunConfig, What};
 use crate::plugin_api::{
     Capability, DebugConfig, DebugTarget, Requirement, RunStream, ToPlugin, Transport, system,
 };
@@ -58,6 +58,9 @@ pub(crate) enum StepOutcome {
 enum Stage {
     /// The runtimes the manifest names are being looked for.
     Requires,
+    /// A file that is formatted when it is saved has not been written yet: the plugin is asked
+    /// when it has, so that it (and the build) read what the user sees.
+    Saving,
     /// The plugin was asked what to build.
     Preparing,
     Building,
@@ -81,6 +84,8 @@ pub(super) struct Starting {
     config: Option<RunConfig>,
     /// The run configuration as the plugin is told of it, when the session is for one.
     described: Option<DebugConfig>,
+    /// What `.trcode/launch.toml` says of how this file is debugged, if it says anything.
+    entry: Option<DebugEntry>,
     feeder: Option<Feeder>,
     /// Stops the build that runs, and kills what it started.
     control: Arc<Control>,
@@ -105,6 +110,23 @@ impl App {
                     }),
                     _ => None,
                 });
+        // `.trcode/launch.toml` may name the plugin for this file, which also settles two plugins
+        // that debug the same files.
+        if let Some(id) = self
+            .debug_entry_of_active_file()
+            .and_then(|entry| entry.debugger)
+        {
+            let plugin = self.named_debugger(&id)?;
+            let of_config = match &chosen {
+                Some((_, extension)) => self.debugger_for_extension(extension).ok().flatten(),
+                None => None,
+            };
+            let config = match of_config.as_ref() == Some(&plugin) {
+                true => chosen.map(|(config, _)| config),
+                false => None,
+            };
+            return Ok(Some((plugin, config)));
+        }
         let for_config = match &chosen {
             Some((_, extension)) => self.debugger_for_extension(extension)?,
             None => None,
@@ -122,6 +144,31 @@ impl App {
             (None, Some(plugin)) => Some((plugin, chosen.map(|(config, _)| config))),
             (None, None) => None,
         })
+    }
+
+    /// What `.trcode/launch.toml` says of how the file in front is debugged: its first `[[debug]]`
+    /// entry that is for it.
+    fn debug_entry_of_active_file(&self) -> Option<DebugEntry> {
+        let file = self.relative_active_file();
+        match file.is_empty() {
+            true => None,
+            false => self.runs.list.as_ref()?.debug_entry_for(&file).cloned(),
+        }
+    }
+
+    /// The plugin a `[[debug]]` entry names, when it is a debugger that is turned on.
+    fn named_debugger(&self, id: &str) -> Result<Box<str>, String> {
+        let is_debugger = self.plugins.manager.is_running(id)
+            && self.plugins.manager.installed(id).is_some_and(|installed| {
+                installed.capabilities.contains(&Capability::DebugAdapter)
+                    && installed.manifest.debugger.is_some()
+            });
+        match is_debugger {
+            true => Ok(id.into()),
+            false => Err(format!(
+                ".trcode/launch.toml: the debug entry names `{id}`, which is not a debugger that is turned on (Plugins: Manage)"
+            )),
+        }
     }
 
     /// What Debug says when no plugin debugs what it would start: the kind of file it looked at,
@@ -244,13 +291,28 @@ impl App {
                 .notify_error("debugging needs the event loop, which is not running");
             return;
         };
-        let described = match config.as_ref().map(|config| self.describe_config(config)) {
-            Some(Ok(described)) => Some(described),
-            Some(Err(why)) => {
-                self.state.notify_error(why);
-                return;
+        let entry = self.debug_entry_of_active_file();
+        let described = match (&config, &entry) {
+            (Some(config), entry) => {
+                // A cargo program takes its arguments, variables and folder from its `[[run]]` entry.
+                if let Some(entry) = entry.as_ref().filter(|entry| sets_a_run(entry)) {
+                    self.state.notify_error(format!(
+                        ".trcode/launch.toml: debug entry {} sets args, env or cwd, which a cargo program takes from its [[run]] entry: left out",
+                        entry.number
+                    ));
+                }
+                self.describe_config(config)
+                    .map(Some)
+                    .map_err(|why| self.state.notify_error(why))
             }
-            None => None,
+            (None, Some(entry)) if sets_a_run(entry) => self
+                .describe_entry(entry)
+                .map(Some)
+                .map_err(|why| self.state.notify_error(why)),
+            (None, _) => Ok(None),
+        };
+        let Ok(described) = described else {
+            return;
         };
         self.debug.requests += 1;
         let request = self.debug.requests;
@@ -264,6 +326,7 @@ impl App {
             transport: debugger.transport,
             config: None,
             described,
+            entry,
             feeder: None,
             control: Arc::new(Control::default()),
         });
@@ -285,11 +348,37 @@ impl App {
             self.fail_starting(&why);
             return;
         }
+        if let Some(starting) = &mut self.debug.starting {
+            starting.stage = Stage::Saving;
+        }
+        self.send_prepare_when_saved();
+    }
+
+    /// Called every frame while a session starts: a session that waited for the saves that format
+    /// goes on when they are done.
+    pub(super) fn debug_starting_tick(&mut self) {
+        let waiting = self
+            .debug
+            .starting
+            .as_ref()
+            .is_some_and(|starting| starting.stage == Stage::Saving);
+        if waiting {
+            self.send_prepare_when_saved();
+        }
+    }
+
+    /// The first call, once the files are written (a file that is formatted on save is written
+    /// when the formatter has answered).
+    fn send_prepare_when_saved(&mut self) {
+        if self.formatting_pending() {
+            return;
+        }
         let Some(starting) = &mut self.debug.starting else {
             return;
         };
         starting.stage = Stage::Preparing;
         starting.since = Instant::now();
+        let request = starting.request;
         let plugin = starting.plugin.clone();
         let config = starting.described.clone().map(Box::new);
         let file = self.relative_active_file();
@@ -444,6 +533,10 @@ impl App {
                 settings.dropped.join(", ")
             ));
         }
+        let mut settings = settings;
+        if let Some(entry) = &starting.entry {
+            self.merge_entry_settings(plugin, entry, &mut settings);
+        }
         let (program, args) = starting.adapter;
         let shown = format!(
             "{plugin}: {}",
@@ -467,6 +560,43 @@ impl App {
         if self.debug_active() {
             self.state.debug_mut().debugger = shown;
             self.debug.by_debugger = true;
+        }
+    }
+
+    /// What the `[[debug]]` entry sets in the settings of the adapter replaces what the plugin gave,
+    /// for the keys the plugin's manifest lists (the others are dropped and named, as the plugin's
+    /// own are: a file of a project that was cloned cannot reach a setting that runs programs).
+    fn merge_entry_settings(&mut self, plugin: &str, entry: &DebugEntry, settings: &mut Settings) {
+        let listed: Vec<String> = self
+            .plugins
+            .manager
+            .installed(plugin)
+            .and_then(|installed| installed.manifest.debugger.as_ref())
+            .map(|debugger| debugger.launch_keys.clone())
+            .unwrap_or_default();
+        let mut dropped = Vec::new();
+        for (key, value) in &entry.settings {
+            match listed.contains(key) {
+                true => {
+                    settings.kept.insert(key.clone(), value.clone());
+                }
+                false => dropped.push(key.as_str()),
+            }
+        }
+        if !dropped.is_empty() {
+            self.state.notify_error(format!(
+                ".trcode/launch.toml, debug entry {}: {plugin} does not allow these settings, so they were dropped: {}",
+                entry.number,
+                dropped.join(", ")
+            ));
+        }
+    }
+
+    /// The plugin of a session that is starting trapped or was turned off: the session ends at once
+    /// instead of waiting for an answer that will not come.
+    pub(super) fn debugger_lost(&mut self, plugin: &str, why: &str) {
+        if self.starting_is(plugin) {
+            self.fail_starting(&format!("{plugin} stopped working: {why}"));
         }
     }
 
@@ -587,6 +717,25 @@ impl App {
         Ok(described)
     }
 
+    /// The `[[debug]]` entry as a plugin is told of a run: its arguments, variables and folder, with
+    /// the placeholders filled in and the folder whole.
+    fn describe_entry(&self, entry: &DebugEntry) -> Result<DebugConfig, String> {
+        let expand = |text: &str| self.expand_text(text).map_err(str::to_owned);
+        let root = self.project_root();
+        let mut described = DebugConfig::new(entry.file.clone());
+        for arg in entry.args.iter().flatten() {
+            described.args.push(expand(arg)?);
+        }
+        for (name, value) in entry.env.iter().flatten() {
+            described.env.push(format!("{name}={}", expand(value)?));
+        }
+        described.cwd = match &entry.cwd {
+            Some(folder) => root.join(expand(folder)?).display().to_string(),
+            None => root.display().to_string(),
+        };
+        Ok(described)
+    }
+
     /// The file in front as a path from the root of the project with `/`; empty for a buffer
     /// with no file, or one that is outside the project.
     fn relative_active_file(&self) -> String {
@@ -666,6 +815,11 @@ fn default_adapter(
             Arc::new(move |wake| Client::spawn_dialing_in(&program, &args, Some(&folder), wake))
         }
     }
+}
+
+/// Whether the `[[debug]]` entry sets how the program is run (arguments, variables, folder).
+fn sets_a_run(entry: &DebugEntry) -> bool {
+    entry.args.is_some() || entry.env.is_some() || entry.cwd.is_some()
 }
 
 /// The program `TRCODE_DEBUG_ADAPTER` names, when it is set.
