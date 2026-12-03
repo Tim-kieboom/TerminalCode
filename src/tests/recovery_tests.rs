@@ -5,8 +5,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crossterm::event::{Event as InputEvent, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyCode;
 
+use super::support::press;
 use crate::app::App;
 use crate::app::state::Popup;
 use crate::event::Event;
@@ -59,10 +60,6 @@ fn type_text(app: &mut App, text: &str) {
 
 fn active_text(app: &App) -> String {
     app.state().workspace().active_editor().buffer().text()
-}
-
-fn press(app: &mut App, code: KeyCode) {
-    app.handle_input(InputEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
 
 fn asking(app: &App) -> bool {

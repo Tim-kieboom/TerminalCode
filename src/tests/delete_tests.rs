@@ -3,13 +3,10 @@ use std::path::Path;
 
 use crossterm::event::{Event as InputEvent, KeyCode, KeyEvent, KeyModifiers};
 
+use super::support::press;
 use crate::app::App;
 use crate::app::state::AppState;
 use crate::files::removal;
-
-fn press(app: &mut App, code: KeyCode) {
-    app.handle_input(InputEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)));
-}
 
 /// The empty document every new app starts with.
 const UNTITLED: usize = 1;

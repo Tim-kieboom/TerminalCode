@@ -1,22 +1,15 @@
 use crossterm::event::{
-    Event as InputEvent, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    Event as InputEvent, KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
+use super::support::{key, press, type_str};
 use crate::app::App;
 use crate::buffer::Position;
 use crate::components::prepare_and_render;
 
 const TEXT: &str = "alpha beta\nBeta gamma\ndelta beta\n";
-
-fn key(code: KeyCode, modifiers: KeyModifiers) -> InputEvent {
-    InputEvent::Key(KeyEvent::new(code, modifiers))
-}
-
-fn press(app: &mut App, code: KeyCode) {
-    app.handle_input(key(code, KeyModifiers::NONE));
-}
 
 fn ctrl(app: &mut App, c: char) {
     app.handle_input(key(KeyCode::Char(c), KeyModifiers::CONTROL));
@@ -24,12 +17,6 @@ fn ctrl(app: &mut App, c: char) {
 
 fn alt(app: &mut App, c: char) {
     app.handle_input(key(KeyCode::Char(c), KeyModifiers::ALT));
-}
-
-fn type_str(app: &mut App, text: &str) {
-    for c in text.chars() {
-        press(app, KeyCode::Char(c));
-    }
 }
 
 fn app_with(text: &str) -> App {

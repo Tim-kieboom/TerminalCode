@@ -2,13 +2,10 @@ use crossterm::event::{Event as InputEvent, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
+use super::support::key;
 use crate::app::App;
 use crate::components::prepare_and_render;
 use crate::event::action::Action;
-
-fn key(code: KeyCode, modifiers: KeyModifiers) -> InputEvent {
-    InputEvent::Key(KeyEvent::new(code, modifiers))
-}
 
 fn press(code: KeyCode) -> InputEvent {
     key(code, KeyModifiers::NONE)

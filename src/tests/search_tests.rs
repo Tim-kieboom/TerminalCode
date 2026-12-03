@@ -2,12 +2,13 @@ use std::fs;
 use std::path::Path;
 
 use crossterm::event::{
-    Event as InputEvent, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    Event as InputEvent, KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use tokio::sync::mpsc;
 
+use super::support::{key, press, type_str};
 use crate::app::App;
 use crate::app::state::{AppState, Focus};
 use crate::buffer::Position;
@@ -15,22 +16,8 @@ use crate::components::popups::search::Status;
 use crate::components::prepare_and_render;
 use crate::event::Event;
 
-fn key(code: KeyCode, modifiers: KeyModifiers) -> InputEvent {
-    InputEvent::Key(KeyEvent::new(code, modifiers))
-}
-
-fn press(app: &mut App, code: KeyCode) {
-    app.handle_input(key(code, KeyModifiers::NONE));
-}
-
 fn alt(app: &mut App, c: char) {
     app.handle_input(key(KeyCode::Char(c), KeyModifiers::ALT));
-}
-
-fn type_str(app: &mut App, text: &str) {
-    for c in text.chars() {
-        press(app, KeyCode::Char(c));
-    }
 }
 
 fn project() -> tempfile::TempDir {

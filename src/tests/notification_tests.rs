@@ -7,13 +7,10 @@ use crossterm::event::{
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
+use super::support::key;
 use crate::app::App;
 use crate::components::notifications::INFO_LIFETIME;
 use crate::components::prepare_and_render;
-
-fn key(code: KeyCode, modifiers: KeyModifiers) -> InputEvent {
-    InputEvent::Key(KeyEvent::new(code, modifiers))
-}
 
 fn type_str(app: &mut App, text: &str) {
     for c in text.chars() {

@@ -8,6 +8,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use tokio::sync::mpsc;
 
+use super::support::key;
 use crate::app::state::AppState;
 use crate::error::IdeError;
 use crate::event::Event;
@@ -15,10 +16,6 @@ use crate::ui::PluginViewId;
 use crate::ui::view::{ViewLine, ViewNode};
 
 use super::super::app::*;
-
-fn key(code: KeyCode, modifiers: KeyModifiers) -> InputEvent {
-    InputEvent::Key(KeyEvent::new(code, modifiers))
-}
 
 fn ctrl_q() -> InputEvent {
     key(KeyCode::Char('q'), KeyModifiers::CONTROL)

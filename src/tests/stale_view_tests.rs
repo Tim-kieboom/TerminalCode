@@ -5,19 +5,16 @@
 use std::fs;
 
 use crossterm::event::{
-    Event as InputEvent, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    Event as InputEvent, KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
+use super::support::key;
 use crate::app::App;
 use crate::components::prepare_and_render;
 use crate::event::Event;
 use crate::initial_state;
-
-fn key(code: KeyCode, modifiers: KeyModifiers) -> InputEvent {
-    InputEvent::Key(KeyEvent::new(code, modifiers))
-}
 
 fn ctrl(app: &mut App, c: char) {
     app.handle_input(key(KeyCode::Char(c), KeyModifiers::CONTROL));

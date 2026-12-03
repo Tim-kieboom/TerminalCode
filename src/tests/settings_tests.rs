@@ -3,6 +3,7 @@ use std::path::Path;
 
 use crossterm::event::{Event as InputEvent, KeyCode, KeyEvent, KeyModifiers};
 
+use super::support::press;
 use crate::app::App;
 use crate::app::state::AppState;
 use crate::config::{self, ConfigFile, ConfigWarning, ThemeChoice};
@@ -14,10 +15,6 @@ use crate::ui::theme::{Theme, ThemeVariant};
 
 /// A slot the built-in themes color differently.
 const SLOT: &str = "pane.border.focused";
-
-fn press(app: &mut App, code: KeyCode) {
-    app.handle_input(InputEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)));
-}
 
 fn run_from_palette(app: &mut App, query: &str) {
     press(app, KeyCode::F(1));

@@ -7,15 +7,12 @@ use crossterm::event::{
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
+use super::support::press;
 use crate::app::App;
 use crate::app::state::AppState;
 use crate::components::popups::menu::Entry;
 use crate::components::prepare_and_render;
 use crate::files::removal;
-
-fn press(app: &mut App, code: KeyCode) {
-    app.handle_input(InputEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)));
-}
 
 fn open_menu(app: &mut App) {
     app.handle_input(InputEvent::Key(KeyEvent::new(

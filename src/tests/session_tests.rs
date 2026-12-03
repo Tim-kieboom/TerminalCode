@@ -4,8 +4,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crossterm::event::{Event as InputEvent, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyCode;
 
+use super::support::press;
 use crate::app::App;
 use crate::app::state::{AppState, Popup};
 use crate::buffer::Position;
@@ -63,10 +64,6 @@ impl Setup {
 
 fn open(app: &mut App, path: &Path) {
     app.state_mut().workspace_mut().open_path(path).unwrap();
-}
-
-fn press(app: &mut App, code: KeyCode) {
-    app.handle_input(InputEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
 
 fn files_of(state: &AppState, project: &Path) -> Vec<String> {

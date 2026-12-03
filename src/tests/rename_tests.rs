@@ -4,21 +4,12 @@ use std::path::{Path, PathBuf};
 use crossterm::event::{Event as InputEvent, KeyCode, KeyEvent, KeyModifiers};
 use tokio::sync::mpsc;
 
+use super::support::{press, type_str};
 use crate::app::App;
 use crate::app::state::AppState;
 use crate::event::Event;
 use crate::files::entries::{self, EntryError};
 use crate::files::watcher::FsWatcher;
-
-fn press(app: &mut App, code: KeyCode) {
-    app.handle_input(InputEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)));
-}
-
-fn type_str(app: &mut App, text: &str) {
-    for c in text.chars() {
-        press(app, KeyCode::Char(c));
-    }
-}
 
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();

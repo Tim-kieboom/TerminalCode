@@ -1,12 +1,13 @@
 //! The box with the whole text of the diagnostics on a line, opened by `f7`.
 
 use crossterm::event::{
-    Event as InputEvent, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    Event as InputEvent, KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer as Screen;
 
+use super::support::press;
 use crate::app::App;
 use crate::app::state::AppState;
 use crate::buffer::Buffer;
@@ -61,10 +62,6 @@ fn rows(screen: &Screen) -> Vec<String> {
 
 fn text_of(screen: &Screen) -> String {
     rows(screen).join("\n")
-}
-
-fn press(app: &mut App, code: KeyCode) {
-    app.handle_input(InputEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
 
 fn open(app: &App) -> bool {

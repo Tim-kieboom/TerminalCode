@@ -4,13 +4,11 @@
 use crossterm::event::{
     Event as InputEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
 
+use super::support::screen;
 use crate::app::App;
 use crate::app::state::{AppState, Popup};
 use crate::components::popups::plugin_list::{Mark, PluginList, Row};
-use crate::components::prepare_and_render;
 
 fn row(id: &str) -> Row {
     Row {
@@ -36,14 +34,6 @@ fn app_with_list(count: usize, busy: bool) -> App {
     }
     app.state_mut().open_plugin_list(list);
     app
-}
-
-fn screen(app: &mut App) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-    terminal
-        .draw(|frame| prepare_and_render(frame, app.state_mut()))
-        .unwrap();
-    terminal.backend().to_string()
 }
 
 fn cell_of(app: &mut App, text: &str) -> (u16, u16) {

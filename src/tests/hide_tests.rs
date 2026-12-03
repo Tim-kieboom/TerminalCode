@@ -1,26 +1,16 @@
 use crossterm::event::{
-    Event as InputEvent, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    Event as InputEvent, KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
 
+use super::support::{key, press, screen, type_str};
 use crate::app::App;
 use crate::app::state::{AppState, Focus};
-use crate::components::prepare_and_render;
 use crate::event::Event;
 use crate::keymap::Keymap;
 use crate::terminal::KeyboardSupport;
 use crate::ui::layout::LayoutTree;
 use crate::ui::view::{ViewLine, ViewNode};
 use crate::ui::{ComponentKind, PluginViewId};
-
-fn key(code: KeyCode, modifiers: KeyModifiers) -> InputEvent {
-    InputEvent::Key(KeyEvent::new(code, modifiers))
-}
-
-fn press(app: &mut App, code: KeyCode) {
-    app.handle_input(key(code, KeyModifiers::NONE));
-}
 
 fn ctrl(app: &mut App, c: char) {
     app.handle_input(key(KeyCode::Char(c), KeyModifiers::CONTROL));
@@ -30,20 +20,6 @@ fn ctrl(app: &mut App, c: char) {
 fn prefix(app: &mut App, c: char) {
     ctrl(app, 'k');
     press(app, KeyCode::Char(c));
-}
-
-fn type_str(app: &mut App, text: &str) {
-    for c in text.chars() {
-        press(app, KeyCode::Char(c));
-    }
-}
-
-fn screen(app: &mut App) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-    terminal
-        .draw(|frame| prepare_and_render(frame, app.state_mut()))
-        .unwrap();
-    terminal.backend().to_string()
 }
 
 fn editor_area(app: &mut App) -> ratatui::layout::Rect {
