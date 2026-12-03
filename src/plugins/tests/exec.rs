@@ -316,7 +316,7 @@ fn output_over_the_limit_is_dropped_and_the_end_says_truncated() {
     let mut total = 0;
 
     let done = loop {
-        match heard.recv_timeout(Duration::from_secs(60)).unwrap() {
+        match heard.recv_timeout(Duration::from_secs(45)).unwrap() {
             Heard::Output(_, chunk) => total += chunk.len(),
             done @ Heard::Done { .. } => break done,
         }

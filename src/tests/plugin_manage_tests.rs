@@ -173,7 +173,8 @@ impl Rig {
     }
 
     fn wait_until(&mut self, what: &str, done: impl Fn(&mut Rig) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(60);
+        // Under the minute after which nextest kills the test, so that this message is the one seen.
+        let deadline = Instant::now() + Duration::from_secs(45);
         loop {
             self.pump();
             if done(self) {

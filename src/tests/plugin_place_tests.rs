@@ -96,7 +96,8 @@ impl Rig {
     }
 
     fn wait_for_view(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(60);
+        // Under the minute after which nextest kills the test, so that this message is the one seen.
+        let deadline = Instant::now() + Duration::from_secs(45);
         while self
             .app
             .state()
