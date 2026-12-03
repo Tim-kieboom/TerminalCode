@@ -991,8 +991,12 @@ async fn a_tab_wakes_the_app_from_inside_the_runtime_without_blocking() {
     let wake = crate::app::run::tab_wake(&tx);
     wake();
     wake();
-    assert!(rx.recv().await.is_some());
-    assert!(rx.recv().await.is_some());
+    // The second one waits for room on a thread of its own: a lost one is no event for ever.
+    let patience = std::time::Duration::from_secs(5);
+    let first = tokio::time::timeout(patience, rx.recv()).await;
+    assert!(matches!(first, Ok(Some(_))), "the first wake-up");
+    let second = tokio::time::timeout(patience, rx.recv()).await;
+    assert!(matches!(second, Ok(Some(_))), "the second wake-up");
 }
 
 const OPEN_ENTRIES: &str = r#"
