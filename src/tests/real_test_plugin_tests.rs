@@ -547,18 +547,29 @@ struct Rig {
 /// The editor with a copy of the adapter's test project open, and the pane and the Rust adapter
 /// turned on as the user would have (what each asks for is what they were shown).
 fn rust_rig() -> Rig {
+    rig_for("rust-adapter", "trcode_test_rust_adapter")
+}
+
+/// The same with the Go adapter and its project.
+fn go_rig() -> Rig {
+    rig_for("go-adapter", "trcode_test_go_adapter")
+}
+
+/// The editor with a copy of the project in the tests of the adapter `id` (its crate's folder,
+/// and the name of its module) open, and the pane and that adapter turned on.
+fn rig_for(id: &str, wasm_crate: &str) -> Rig {
     let project = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(project.path()).unwrap();
     copy_project(
-        &repo().join("crates/rust-adapter/tests/fixture-project"),
+        &repo().join("crates").join(id).join("tests/fixture-project"),
         &root,
     );
     let config = tempfile::tempdir().unwrap();
     let plugins = config.path().join("plugins");
-    install(&plugins, "rust-adapter", "trcode_test_rust_adapter");
+    install(&plugins, id, wasm_crate);
     install(&plugins, "test-ui", "trcode_test_ui");
     let mut saved = SavedState::default();
-    for id in ["rust-adapter", "test-ui"] {
+    for id in [id, "test-ui"] {
         let installed = read(&plugins.join(id), Host::THIS).unwrap();
         saved.set_plugin(
             id,
@@ -1008,4 +1019,36 @@ impl Rig {
     fn pump_is_launched(&self, launched: &std::sync::Mutex<Option<serde_json::Value>>) -> bool {
         launched.lock().unwrap().is_some()
     }
+}
+
+fn go_is_installed() -> bool {
+    Command::new("go")
+        .arg("version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+#[test]
+#[ignore = "needs the modules built and go"]
+fn the_go_adapter_is_found_by_the_pane_and_lists_and_runs_a_real_project_once_trusted() {
+    if !go_is_installed() {
+        eprintln!("go is not installed: skipped");
+        return;
+    }
+    let mut rig = go_rig();
+    // The Rust adapter is not installed, so the pane goes on to the Go one, which runs a command
+    // in a folder that is not trusted: the user is asked.
+    rig.wait_until("the question", Duration::from_secs(60), |rig| rig.asking());
+    let question = rig.question();
+    println!("{question}");
+    assert!(question.contains("go-adapter"), "{question}");
+    println!("before the answer: {:#?}", rig.pane());
+    rig.key(KeyCode::Char('y'));
+    rig.press("discover");
+    rig.wait_for_header("tests 6/6");
+    println!("{:#?}", rig.pane());
+
+    rig.press("run_all");
+    rig.wait_for_header("ok 2 FAIL 3");
+    println!("{:#?}", rig.pane());
 }
