@@ -47,15 +47,18 @@ jobs:
         if: matrix.container
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake pkg-config bsdutils tar gzip
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake pkg-config bsdutils tar gzip tini
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test on ARM (wasmtime, the plugin runtime and grammar plugins)
         if: matrix.container
+        # Under `tini -s`: a container has no init process to collect the processes the tests kill, so
+        # they would stay as zombies, and the tests that check they are gone would fail. tini as a
+        # subreaper collects them.
         run: |
-          cargo test --release --locked -p trcode-syntax plugin_tests
-          cargo test --release --locked -p terminal_code --lib plugins::
+          tini -s -- cargo test --release --locked -p trcode-syntax plugin_tests
+          tini -s -- cargo test --release --locked -p terminal_code --lib plugins::
       - name: Build
         run: cargo build --release --locked
       - name: Smoke test
@@ -112,6 +115,17 @@ jobs:
           merge-multiple: true
       # install.sh of this release: it knows its version, so `curl .../download/vX.Y.Z/install.sh | sh`
       # installs exactly this release (never the unversioned copy on main).
+      # A build that is not best-effort (everything but macOS) must have made its archive: the
+      # `!cancelled()` above keeps the release going when macOS fails, so a failed Pi, Linux or
+      # Windows build is caught here and stops the draft.
+      - name: Required builds are there
+        run: |
+          for target in aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+            if ! ls dist/*"$target"* > /dev/null 2>&1; then
+              echo "the $target build has no archive: its job failed, so there is no release"
+              exit 1
+            fi
+          done
       - name: install.sh
         run: |
           sed "s/^VERSION=\"@VERSION@\"\$/VERSION=\"${GITHUB_REF_NAME}\"/" install.sh > dist/install.sh
