@@ -376,6 +376,7 @@ fn a_plugin_without_the_capability_cannot_run_anything_whatever_it_lists() {
     act(&rig, "tests", "r");
 
     heard(&rig, "tests", GOT_DENIED);
+    never_heard(&rig, "tests", r#"{"type":"run_"#);
 }
 
 #[test]
@@ -409,6 +410,8 @@ fn a_folder_that_is_not_trusted_refuses_and_asks_the_user_once_trusting_it_tells
         }
     }
     assert!(asked, "the app was not told to ask");
+    // Refused means not started: nothing of a run reaches the plugin while the folder is not trusted.
+    never_heard(&rig, "tests", r#"{"type":"run_"#);
 
     let folder = tempfile::tempdir().unwrap();
     rig.runtime.set_workspace(folder.path().to_path_buf(), true);

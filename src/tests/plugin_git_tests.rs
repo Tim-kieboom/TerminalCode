@@ -400,6 +400,25 @@ fn a_path_outside_the_repository_is_refused_by_the_action() {
 }
 
 #[test]
+fn an_absolute_path_outside_the_repository_is_refused_even_when_the_file_exists() {
+    let mut rig = rig();
+    let outside = tempfile::tempdir().unwrap();
+    let file = outside.path().join("secret.txt");
+    std::fs::write(&file, "x\n").unwrap();
+    // Built as JSON: a Windows path has backslashes, which text pasted in would leave unescaped.
+    let request = serde_json::json!({
+        "type": "git_stage", "request": 6, "path": file.display().to_string(),
+    })
+    .to_string();
+    rig.load(asking(&request), WRITE);
+
+    let answer = rig.ask(r#""type":"refused""#);
+
+    assert!(answer.contains(r#""type":"bad_argument""#), "{answer}");
+    assert_eq!(staged(&rig), "", "nothing was staged");
+}
+
+#[test]
 fn what_git_says_when_it_cannot_is_told_to_the_plugin() {
     let mut rig = rig();
     rig.load(
@@ -754,13 +773,17 @@ fn a_commit_with_nothing_staged_is_refused_with_its_own_reason() {
 
 #[test]
 fn the_three_new_requests_need_the_capability_to_write() {
-    for (request, id) in [
-        (STAGE_ALL.to_owned(), 11),
-        (UNSTAGE_ALL.to_owned(), 12),
-        (commit_request("x"), 13),
+    // Each starts from what its request would change: stage-all needs something that is not
+    // staged yet, the other two something that is.
+    for (request, id, staged_before) in [
+        (STAGE_ALL.to_owned(), 11, ""),
+        (UNSTAGE_ALL.to_owned(), 12, "b.txt"),
+        (commit_request("x"), 13, "b.txt"),
     ] {
         let mut rig = rig();
-        git(&rig.root(), &["add", "b.txt"]);
+        if !staged_before.is_empty() {
+            git(&rig.root(), &["add", staged_before]);
+        }
         rig.load(asking(&request), READ);
 
         let answer = rig.ask(r#""type":"refused""#);
@@ -771,7 +794,7 @@ fn the_three_new_requests_need_the_capability_to_write() {
                 r#"{{"type":"refused","request":{id},"reason":{{"type":"denied","capability":"git.write"}}}}"#
             )
         );
-        assert_eq!(staged(&rig), "b.txt", "nothing changed");
+        assert_eq!(staged(&rig), staged_before, "nothing changed");
         assert_eq!(subjects(&rig), "first");
     }
 }
@@ -890,14 +913,28 @@ fn a_pull_that_cannot_move_forward_is_refused_with_gits_text_and_shown_to_the_us
 
 #[test]
 fn the_three_remote_requests_and_the_stop_need_the_capability_for_the_remote() {
-    for (request, id) in [
-        (FETCH, 21),
-        (PULL, 22),
-        (PUSH, 23),
-        (r#"{"type":"git_cancel","request":24}"#, 24),
+    // Each starts from what its request would change: a fetch or a pull has a commit on the
+    // server to bring, a push has a commit of its own to send.
+    for (request, id, server_ahead) in [
+        (FETCH, 21, true),
+        (PULL, 22, true),
+        (PUSH, 23, false),
+        (r#"{"type":"git_cancel","request":24}"#, 24, false),
     ] {
         // Writing to the repository is not the same as reaching the network.
-        let (mut rig, _, _) = remote_rig();
+        let (mut rig, bare, other) = remote_rig();
+        if server_ahead {
+            std::fs::write(other.join("d.txt"), "d\n").unwrap();
+            git(&other, &["add", "d.txt"]);
+            git(&other, &["commit", "-q", "-m", "elsewhere"]);
+            git(&other, &["push", "-q"]);
+        } else {
+            std::fs::write(rig.root().join("c.txt"), "c\n").unwrap();
+            git(&rig.root(), &["add", "c.txt"]);
+            git(&rig.root(), &["commit", "-q", "-m", "local"]);
+        }
+        let on_server = git(&bare, &["rev-parse", "main"]);
+        let tracking = git(&rig.root(), &["rev-parse", "origin/main"]);
         rig.load(asking(request), BOTH);
 
         let answer = rig.ask(r#""type":"refused""#);
@@ -908,6 +945,17 @@ fn the_three_remote_requests_and_the_stop_need_the_capability_for_the_remote() {
                 r#"{{"type":"refused","request":{id},"reason":{{"type":"denied","capability":"git.remote"}}}}"#
             )
         );
+        assert_eq!(
+            git(&bare, &["rev-parse", "main"]),
+            on_server,
+            "nothing was pushed"
+        );
+        assert_eq!(
+            git(&rig.root(), &["rev-parse", "origin/main"]),
+            tracking,
+            "nothing was fetched"
+        );
+        assert!(!rig.root().join("d.txt").exists(), "nothing was pulled");
     }
 }
 

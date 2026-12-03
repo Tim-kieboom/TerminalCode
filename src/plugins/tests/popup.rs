@@ -44,6 +44,18 @@ fn next<T>(rig: &Rig, want: impl Fn(Notice) -> Option<T>) -> T {
     panic!("the notice never came");
 }
 
+/// That no request to debug reaches the app in the next half second: a refusal that is told to
+/// the plugin must not also start the session.
+fn never_debugged(rig: &Rig) {
+    let until = Instant::now() + Duration::from_millis(500);
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        let Ok(notice) = rig.notices.recv_timeout(left) else {
+            return;
+        };
+        assert!(!matches!(notice, Notice::Debug { .. }), "{notice:?}");
+    }
+}
+
 #[test]
 fn a_popup_needs_no_capability_and_its_text_reaches_the_app() {
     let rig = rig();
@@ -128,6 +140,7 @@ fn a_program_to_debug_is_refused_without_the_capability() {
     act(&rig, "tests", "d");
 
     heard(&rig, "tests", GOT_DENIED);
+    never_debugged(&rig);
 }
 
 #[test]
@@ -144,6 +157,7 @@ fn a_folder_that_is_not_trusted_refuses_the_debugger_and_asks_the_user() {
         matches!(notice, Notice::NeedsTrust { .. }).then_some(())
     });
     heard(&rig, "tests", GOT_UNTRUSTED);
+    never_debugged(&rig);
 }
 
 #[test]
@@ -160,6 +174,7 @@ fn a_folder_outside_the_project_is_refused() {
         "tests",
         r#"{"type":"refused","request":5,"reason":{"type":"bad_argument","detail":"`../elsewhere` is not a folder inside the project"}}"#,
     );
+    never_debugged(&rig);
 }
 
 #[test]
@@ -203,4 +218,5 @@ fn a_whole_path_outside_the_project_is_refused_as_not_a_folder_of_it() {
         "tests",
         r#"{"type":"refused","request":5,"reason":{"type":"bad_argument","detail":"`/usr` is not a folder inside the project"}}"#,
     );
+    never_debugged(&rig);
 }

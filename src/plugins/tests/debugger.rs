@@ -96,6 +96,27 @@ fn a_build_the_manifest_allows_reaches_the_app_with_the_folder_whole_and_the_sta
     );
 }
 
+/// That nothing of the debugger reaches the app in the next half second: a refusal told to the
+/// plugin must not also run the build or start the session.
+fn never_reached_the_app(rig: &Rig) {
+    let until = Instant::now() + Duration::from_millis(500);
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        let Ok(notice) = rig.notices.recv_timeout(left) else {
+            return;
+        };
+        assert!(
+            !matches!(
+                notice,
+                Notice::Debug { .. }
+                    | Notice::DebugBuild { .. }
+                    | Notice::DebugSettings { .. }
+                    | Notice::DebugFailed { .. }
+            ),
+            "{notice:?}"
+        );
+    }
+}
+
 #[test]
 fn a_debugger_that_needs_no_build_says_so_and_needs_no_command_of_its_own() {
     let rig = rig();
@@ -120,6 +141,7 @@ fn a_build_no_entry_of_the_manifest_allows_is_refused_and_not_run() {
     act(&rig, "tests", "d");
 
     heard(&rig, "tests", GOT_NOT_ALLOWED);
+    never_reached_the_app(&rig);
 }
 
 #[test]
@@ -135,6 +157,7 @@ fn a_build_in_a_folder_outside_the_project_is_refused() {
         "tests",
         r#"{"type":"refused","request":7,"reason":{"type":"bad_argument","detail":"`../x` is not a folder inside the project"}}"#,
     );
+    never_reached_the_app(&rig);
 }
 
 #[test]
@@ -149,6 +172,7 @@ fn a_build_in_a_folder_that_is_not_trusted_asks_the_user_and_refuses() {
         matches!(notice, Notice::NeedsTrust { .. }).then_some(())
     });
     heard(&rig, "tests", GOT_UNTRUSTED);
+    never_reached_the_app(&rig);
 }
 
 #[test]
@@ -176,6 +200,7 @@ fn a_plugin_that_is_not_a_debugger_is_refused_every_one_of_the_three_messages() 
                 r#"{{"type":"refused","request":{request},"reason":{{"type":"denied","capability":"debug.adapter"}}}}"#
             ),
         );
+        never_reached_the_app(&rig);
     }
 }
 
@@ -193,6 +218,7 @@ fn a_plugin_without_the_capability_is_refused_even_when_it_was_set_as_a_debugger
     act(&rig, "tests", "d");
 
     heard(&rig, "tests", GOT_DENIED);
+    never_reached_the_app(&rig);
 }
 
 #[test]
@@ -213,6 +239,7 @@ fn a_plugin_loaded_again_is_a_debugger_no_more_until_it_is_told_so() {
     act(&rig, "tests", "d");
 
     heard(&rig, "tests", GOT_DENIED);
+    never_reached_the_app(&rig);
 }
 
 #[test]
