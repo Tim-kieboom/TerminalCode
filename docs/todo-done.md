@@ -544,3 +544,7 @@ Group 3, moved to the post-0.1.0 backlog: auto-scroll while dragging (needs a re
 - [x] The debugger shows what an adapter said when it was gone before its first request (its standard error in the tab and in the message)
 - [x] Tests: a rig for any test adapter and an ignored test for the Go adapter, stronger assertions with markers instead of fixed sleeps, an injected clock for the hover tests, the drain tests moved to `src/terminal/tests/drain.rs`, the light theme parsed as TOML in its test
 
+## Release 0.24.1
+- [x] Version 0.24.1 (after 0.24.0: the x86_64 Linux build needs glibc 2.36, not 2.39)
+- [x] The x86_64 Linux release build runs in the `debian:bookworm` container as the Pi's does, so it needs glibc 2.36 as `install.sh` and the README say (0.24.0's needed 2.39: on Debian 12 `install.sh` installed a binary that did not start); a step of every container build fails the release when the binary needs a symbol newer than `GLIBC_2.36`; the README says what the glibc limits are
+

@@ -17,15 +17,16 @@ A lightweight, keyboard-driven IDE for the terminal, built with Rust and [Ratatu
 
 ## Status
 
-**This is version 0.24.0.** The command is `trcode` (it was `terminal_code` before 0.2.1). Release builds for Linux (x86_64, and 64-bit ARM for a Raspberry Pi) and Windows (and macOS, best effort) are on the
+**This is version 0.24.1.** The command is `trcode` (it was `terminal_code` before 0.2.1). Release builds for Linux (x86_64, and 64-bit ARM for a Raspberry Pi) and Windows (and macOS, best effort) are on the
 [releases page](https://github.com/Tim-kieboom/TerminalCode/releases) with their checksums, or you can build from
 source (see below). What is planned next is tracked in [docs/todo.md](docs/todo.md); the design is in
 [docs/design.md](docs/design.md).
 
 **Windows has been built and tested in CI only; nobody has tried it by hand in Windows Terminal yet.** The terminal
 pane, key encoding, resize, paste and mouse reports there are the likeliest places for surprises. Please report what
-you find. The Linux build is what the author uses, and the Linux release binary is built on a current Ubuntu, so it
-needs a recent glibc; on an older system build from source.
+you find. The Linux build is what the author uses. The Linux release binaries (x86_64 and the Raspberry Pi's 64-bit ARM) are built on Debian Bookworm and need
+glibc 2.36 or newer (Debian 12, Ubuntu 22.04, Raspberry Pi OS Bookworm; see [Raspberry Pi](#raspberry-pi-and-other-linux-without-nix)),
+except 0.24.0's x86_64 build, which needs 2.39. On an older system build from source.
 
 ## What it does
 
@@ -45,7 +46,9 @@ needs a recent glibc; on an older system build from source.
 
 ## Build and run
 
-You need a recent stable Rust toolchain (the project uses the 2024 edition) and `cmake` (plugins can bring a
+Prebuilt binaries are on the [releases page](https://github.com/Tim-kieboom/TerminalCode/releases); on Linux, including a
+Raspberry Pi, [`install.sh`](#raspberry-pi-and-other-linux-without-nix) installs one without Nix. To build from source,
+you need a recent stable Rust toolchain (the project uses the 2024 edition) and `cmake` (plugins can bring a
 language, and the WebAssembly support for their grammars builds a library that runs it; it is only used to copy
 headers). On NixOS or with Nix, `nix develop` has both.
 
@@ -80,11 +83,13 @@ with the Rust toolchain to work on the code.
 
 Every release has a build for 64-bit ARM (`aarch64-unknown-linux-gnu`: a Raspberry Pi 3 or newer with the 64-bit Raspberry Pi OS)
 and one for x86_64, and an `install.sh` that installs the one for your machine. Run the `install.sh` of the release you want
-(its address is on the release's page; the script knows its own version, so what runs is what that release ships):
+(the script knows its own version, so what runs is what that release ships). For 0.24.1:
 
 ```bash
-curl -fsSL https://github.com/Tim-kieboom/TerminalCode/releases/download/vX.Y.Z/install.sh | sh
+curl -fsSL https://github.com/Tim-kieboom/TerminalCode/releases/download/v0.24.1/install.sh | sh
 ```
+
+For another version, put its tag in the address (`vX.Y.Z`; every release's page lists its `install.sh`).
 
 It downloads the release's archive, checks it against the release's `SHA256SUMS`, and puts `trcode` in `~/.local/bin` (no
 `sudo`; `TRCODE_INSTALL_DIR` picks another folder, and it says when that folder is not on your `PATH`). Running the
@@ -92,10 +97,16 @@ It downloads the release's archive, checks it against the release's `SHA256SUMS`
 config folder). Nothing else has to be installed: the clipboard works from the program itself, and over SSH through the
 terminal (OSC 52, if your terminal allows it).
 
-Limits: Raspberry Pi OS **Bookworm (Debian 12) or newer** (the builds need glibc 2.36); 32-bit Raspberry Pi OS (armv7) is not
-supported, because the plugin runtime has no 32-bit ARM support: use the 64-bit OS on a Pi 3 or newer. The Raspberry Pi
-build is built and its plugin tests are run on a real ARM machine in the release workflow, and a failure there stops the
-release, but it has not been run on a Pi by hand.
+Limits:
+
+- **glibc 2.36 or newer** (Debian 12, Ubuntu 22.04, the 64-bit Raspberry Pi OS **Bookworm** or newer), on a Pi 3 or newer or
+  on x86_64. `install.sh` checks it. Alpine and other musl systems are refused. (0.24.0's x86_64 build needs glibc 2.39 and
+  `install.sh` of that release did not check for it: on a system with 2.36 to 2.38 it installs a binary that does not
+  start with `GLIBC_2.39 not found`; use 0.24.1 or newer.)
+- **32-bit Raspberry Pi OS (armv7)** is not supported, because the plugin runtime has no 32-bit ARM support: use the
+  64-bit OS.
+- The Pi build is made and its plugin tests are run on a real ARM machine in the release workflow, and a failure there stops
+  the release, but it has not been run on a Pi by hand yet: please report what you find.
 
 **`.envrc` and `direnv`:** when the project folder (or a folder above it) has an `.envrc` and `direnv` is installed,
 `trcode` loads its environment (`direnv export json`) before it starts, so test runs, the debugger, the terminal and the
