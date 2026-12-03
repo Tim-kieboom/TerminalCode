@@ -143,7 +143,9 @@ fn a_raw_identifier_counts_as_the_name() {
     fs::write(&path, "let r#old = 1;\n").unwrap();
     let edit = edits_of(&path, vec![edit(0, 4, 5, "new")]);
 
-    assert!(plan_in(dir.path(), &edit).is_ok());
+    plan_in(dir.path(), &edit).unwrap().write_closed().unwrap();
+
+    assert_eq!(fs::read_to_string(&path).unwrap(), "let new = 1;\n");
 }
 
 #[test]

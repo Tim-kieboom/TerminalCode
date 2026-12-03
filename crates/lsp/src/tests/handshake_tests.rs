@@ -202,9 +202,11 @@ fn a_server_that_refuses_to_initialize_says_why() {
 
 #[test]
 fn a_server_that_never_answers_times_out_instead_of_hanging() {
-    let rig = connect(|server| {
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let rig = connect(move |server| {
         server.expect_request("initialize");
-        std::thread::sleep(Duration::from_millis(300));
+        // Holds its answer back until the test is done with the timeout.
+        let _ = held.recv();
     });
 
     let error = initialize(
@@ -216,6 +218,7 @@ fn a_server_that_never_answers_times_out_instead_of_hanging() {
     .unwrap_err();
 
     assert!(matches!(error, LspError::Timeout { .. }), "{error}");
+    drop(release);
     rig.server.finish();
 }
 

@@ -158,8 +158,8 @@ fn the_app_is_woken_when_the_shell_ends_even_with_no_output() {
 fn a_write_to_a_shell_that_is_not_reading_gives_up_instead_of_blocking() {
     // Raw mode, as a shell's line editor sets it: a terminal in line mode throws
     // away what does not fit, and only a raw one makes the writer wait.
-    let rig = start("stty raw -echo; sleep 30");
-    thread::sleep(Duration::from_millis(300));
+    let rig = start("stty raw -echo; printf ready; sleep 30");
+    rig.wait_for_text("ready");
     let paste = vec![b'x'; 5 * 1024 * 1024];
 
     let start = Instant::now();

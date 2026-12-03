@@ -135,14 +135,14 @@ fn keys_still_reach_a_shell_that_is_busy_printing() {
 
 /// A shell that has set raw mode, as a line editor does, and then does not
 /// read: the only kind of shell a write can block on.
-const NOT_READING: &str = "stty raw -echo; sleep 30";
+const NOT_READING: &str = "stty raw -echo; printf ready; sleep 30";
 
 // A Unix terminal in raw mode stops reading, which fills its input; ConPTY takes input into a console buffer that does not fill the same way, so this cannot be set up there.
 #[cfg(unix)]
 #[test]
 fn a_paste_of_several_megabytes_into_a_shell_that_is_not_reading_does_not_freeze_anything() {
     let rig = start(NOT_READING);
-    std::thread::sleep(Duration::from_millis(300));
+    rig.wait_for_text("ready");
     let paste = vec![b'p'; 8 * 1024 * 1024];
 
     let written = rig.session.write(&paste);
@@ -157,7 +157,7 @@ fn a_paste_of_several_megabytes_into_a_shell_that_is_not_reading_does_not_freeze
 #[test]
 fn drawing_and_further_keys_stay_responsive_after_such_a_paste() {
     let rig = start(NOT_READING);
-    std::thread::sleep(Duration::from_millis(300));
+    rig.wait_for_text("ready");
     rig.session.write(&vec![b'p'; 8 * 1024 * 1024]);
 
     let until = Instant::now() + Duration::from_millis(500);
@@ -173,11 +173,11 @@ fn drawing_and_further_keys_stay_responsive_after_such_a_paste() {
 #[test]
 fn output_keeps_coming_while_a_paste_is_stuck() {
     let rig = start("stty raw -echo; (while true; do printf tick; sleep 0.05; done) & sleep 30");
-    std::thread::sleep(Duration::from_millis(300));
+    rig.wait_for_text("tick");
     rig.session.write(&vec![b'p'; 8 * 1024 * 1024]);
 
     let before = rig.session.bytes_received();
-    std::thread::sleep(Duration::from_millis(400));
-
-    assert!(rig.session.bytes_received() > before, "the screen froze");
+    rig.wait_until("the screen to keep updating", |rig| {
+        rig.session.bytes_received() > before
+    });
 }

@@ -240,7 +240,9 @@ fn a_scroll_offset_from_before_an_edit_does_not_cut_a_character_in_two() {
         1,
         "after the `x` the characters start at odd bytes"
     );
-    assert!(terminal.get_cursor_position().is_ok());
+    let cursor = terminal.get_cursor_position().unwrap();
+    let inner_right = (80 + WIDTH) / 2 - 1;
+    assert!(cursor.x <= inner_right, "the cursor stays inside the box");
     prompt.click(prompt.layout.text_x + 3, prompt.layout.text_y);
     assert!(prompt.name().is_char_boundary(prompt.cursor()));
 }
