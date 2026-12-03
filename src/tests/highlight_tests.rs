@@ -244,11 +244,13 @@ fn a_json_file_is_colored_too() {
 #[test]
 fn a_markdown_file_gets_inline_colors_from_the_second_grammar() {
     let dir = tempfile::tempdir().unwrap();
-    let mut rig = app_with(dir.path(), "a.md", "# Title\n\nSome `code` here.\n");
+    // Words that nothing else on the screen (the menus, the bars) says, since `color_of` takes
+    // the first place the text is on the screen.
+    let mut rig = app_with(dir.path(), "a.md", "# Title\n\nSome `quokka` and zebra.\n");
 
     let terminal = draw(&mut rig);
 
-    let code = color_of(&terminal, "code");
+    let code = color_of(&terminal, "quokka");
     assert_eq!(code, Some(Color::Rgb(0xce, 0x91, 0x78)));
-    assert_ne!(color_of(&terminal, "here"), code);
+    assert_ne!(color_of(&terminal, "zebra"), code);
 }
