@@ -2,7 +2,7 @@
 
 mod drain;
 #[cfg(test)]
-mod drain_tests;
+mod tests;
 
 use std::io::stdout;
 use std::sync::atomic::{AtomicBool, Ordering};
