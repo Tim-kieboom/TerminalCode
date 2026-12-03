@@ -537,3 +537,10 @@ Group 3, moved to the post-0.1.0 backlog: auto-scroll while dragging (needs a re
 - [x] Debuggers for Python (debugpy) and Go (delve) as plugins of their own repositories (local, not published yet), tried for Go with the real delve; per-system commands (`[debugger.windows]`: `python`, `dlv.exe`) written for Windows; the CI of the pull request ran the tests on Windows (they pass; the debuggers themselves have not been tried there)
 - [x] The build of a debugger plugin runs through the runner of the commands of plugins, so a stop kills everything the build started
 
+## Release 0.24.0
+- [x] Version 0.24.0 (after 0.23.0: a Raspberry Pi build and `install.sh`, `[[debug]]` entries in `.trcode/launch.toml`)
+- [x] Raspberry Pi (aarch64) release build and a pinned `install.sh` (`docs/design.md`, "Raspberry Pi and `install.sh`"; decided after a grill): an `aarch64-unknown-linux-gnu` job in `release.yml` on GitHub's ARM runner in a `debian:bookworm` container (glibc 2.36), with the wasmtime tests (`plugin_tests`, `plugins::`) run under `tini -s` and a smoke start in a pty before packaging; a failure of it, of Linux or of Windows stops the release (the release job checks that their archives exist); `install.sh` is published with each release with its version put in, checks the archive against `SHA256SUMS` and installs `trcode` to `~/.local/bin` without root; a README section. Tried with two throwaway tags (`v0.23.1-rc.1` showed the zombie processes of the container and the release that was made after a failed build, `v0.23.1-rc.2` passed on all four targets); the installer was tried against the real archives of the draft. Not run on a real Pi
+- [x] `[[debug]]` entries in `.trcode/launch.toml` (debuggers from plugins, 3b)
+- [x] The debugger shows what an adapter said when it was gone before its first request (its standard error in the tab and in the message)
+- [x] Tests: a rig for any test adapter and an ignored test for the Go adapter, stronger assertions with markers instead of fixed sleeps, an injected clock for the hover tests, the drain tests moved to `src/terminal/tests/drain.rs`, the light theme parsed as TOML in its test
+
