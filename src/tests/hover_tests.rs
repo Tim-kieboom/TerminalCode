@@ -62,7 +62,7 @@ impl Rig {
     fn rest_on(&mut self, needle: &str) {
         let (column, row) = self.cell_of(needle);
         self.pointer_to(column + 1, row);
-        std::thread::sleep(LONG_ENOUGH);
+        self.app.hover_advance_clock(LONG_ENOUGH);
         self.app.hover_due();
     }
 
@@ -142,7 +142,7 @@ fn a_pointer_that_moves_on_before_it_rests_asks_nothing() {
 
     rig.app.hover_due();
     rig.pointer_to(column + 3, row + 1);
-    std::thread::sleep(LONG_ENOUGH);
+    rig.app.hover_advance_clock(LONG_ENOUGH);
     // Over an empty cell: nothing to wait for.
     rig.app.hover_due();
 
@@ -155,9 +155,9 @@ fn moving_within_the_word_keeps_the_wait_and_to_another_word_starts_it_again() {
     let mut rig = rig_saying("said");
     let (column, row) = rig.cell_of("other");
     rig.pointer_to(column, row);
-    std::thread::sleep(Duration::from_millis(250));
+    rig.app.hover_advance_clock(Duration::from_millis(250));
     rig.pointer_to(column + 2, row);
-    std::thread::sleep(Duration::from_millis(250));
+    rig.app.hover_advance_clock(Duration::from_millis(250));
 
     // Half a second on the one word, in two goes.
     rig.app.hover_due();
@@ -437,7 +437,7 @@ fn f6_without_a_box_asks_and_the_answer_stays_whatever_the_pointer_does() {
     rig.pointer_to(100, 15);
     let (column, row) = rig.cell_of("other");
     rig.pointer_to(column, row);
-    std::thread::sleep(LONG_ENOUGH);
+    rig.app.hover_advance_clock(LONG_ENOUGH);
     rig.app.hover_due();
 
     assert_eq!(rig.hover_text().as_deref(), Some("about the cursor word"));
@@ -688,7 +688,7 @@ impl Rig {
     fn rest_exactly_on(&mut self, needle: &str) {
         let (column, row) = self.cell_of(needle);
         self.pointer_to(column, row);
-        std::thread::sleep(LONG_ENOUGH);
+        self.app.hover_advance_clock(LONG_ENOUGH);
         self.app.hover_due();
     }
 

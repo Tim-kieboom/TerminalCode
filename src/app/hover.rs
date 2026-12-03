@@ -32,6 +32,8 @@ pub(super) struct Hovering {
     candidate: Option<Candidate>,
     /// A request that was sent and has not been answered.
     pending: Option<Pending>,
+    /// Time added to the clock; zero outside tests, which move it forward instead of waiting.
+    skew: Duration,
 }
 
 impl std::fmt::Debug for Hovering {
@@ -136,7 +138,7 @@ impl App {
             word,
             byte,
             cell: Position::new(column, row),
-            since: Instant::now(),
+            since: self.hover_now(),
             asked: false,
             expression,
             selection,
@@ -151,10 +153,11 @@ impl App {
 
     /// The pointer has rested: asks the server about its word.
     pub(crate) fn hover_due(&mut self) {
+        let now = self.hover_now();
         let Some(candidate) = self.lsp.hovering.candidate.as_mut() else {
             return;
         };
-        if candidate.asked || candidate.since.elapsed() < REST {
+        if candidate.asked || now.saturating_duration_since(candidate.since) < REST {
             return;
         }
         candidate.asked = true;
@@ -261,7 +264,7 @@ impl App {
             anchor,
             pinned,
             version,
-            sent: Instant::now(),
+            sent: self.hover_now(),
         });
     }
 
@@ -426,15 +429,27 @@ impl App {
 
     /// Gives up on a request that was never answered.
     pub(crate) fn hover_forget_stale(&mut self) {
+        let now = self.hover_now();
         let stale = self
             .lsp
             .hovering
             .pending
             .as_ref()
-            .is_some_and(|pending| pending.sent.elapsed() > PATIENCE);
+            .is_some_and(|pending| now.saturating_duration_since(pending.sent) > PATIENCE);
         if stale {
             self.lsp.hovering.pending = None;
         }
+    }
+
+    /// The hover's clock: the real one, plus what a test moved it forward by.
+    fn hover_now(&self) -> Instant {
+        Instant::now() + self.lsp.hovering.skew
+    }
+
+    /// Lets `by` pass for the hover without waiting for it.
+    #[cfg(test)]
+    pub(crate) fn hover_advance_clock(&mut self, by: Duration) {
+        self.lsp.hovering.skew += by;
     }
 }
 
