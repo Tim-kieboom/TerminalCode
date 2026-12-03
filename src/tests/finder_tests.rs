@@ -8,7 +8,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use tokio::sync::mpsc;
 
-use super::support::{key, press, screen, type_str};
+use super::support::{key, next_event, press, screen, type_str};
 use crate::app::App;
 use crate::app::state::{AppState, Focus};
 use crate::components::popups::finder::Walk;
@@ -45,7 +45,7 @@ fn app_in(root: &Path) -> (App, mpsc::Receiver<Event>) {
 
 /// Delivers what the walk found, up to the end of the walk the finder listens to.
 fn finish_walk(app: &mut App, rx: &mut mpsc::Receiver<Event>) {
-    while let Some(event) = rx.blocking_recv() {
+    while let Some(event) = next_event(rx) {
         app.handle_event(event);
         let over = app
             .state()
@@ -59,7 +59,7 @@ fn finish_walk(app: &mut App, rx: &mut mpsc::Receiver<Event>) {
 
 /// Delivers events until the finder has at least one file.
 fn first_batch(app: &mut App, rx: &mut mpsc::Receiver<Event>) {
-    while let Some(event) = rx.blocking_recv() {
+    while let Some(event) = next_event(rx) {
         app.handle_event(event);
         if app
             .state()

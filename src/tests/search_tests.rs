@@ -8,7 +8,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use tokio::sync::mpsc;
 
-use super::support::{key, press, type_str};
+use super::support::{key, next_event, press, type_str};
 use crate::app::App;
 use crate::app::state::{AppState, Focus};
 use crate::buffer::Position;
@@ -49,7 +49,7 @@ fn open(app: &mut App) {
 
 /// Delivers what the search finds until it is over (or found unusable).
 fn finish(app: &mut App, rx: &mut mpsc::Receiver<Event>) {
-    while let Some(event) = rx.blocking_recv() {
+    while let Some(event) = next_event(rx) {
         app.handle_event(event);
         let over = app
             .state()
