@@ -653,6 +653,28 @@ fn an_adapter_that_dies_saying_why_has_its_last_words_in_the_tab_and_the_message
 }
 
 #[test]
+fn an_adapter_that_is_gone_before_the_session_asks_it_anything_still_has_its_words_shown() {
+    let adapter: AdapterFactory = Arc::new(|wake| {
+        let script = "echo 'python 3.6 is too old' >&2; echo 'need 3.8 or later' >&2; exit 3";
+        let client = crate::dap::Client::spawn("sh", &["-c".to_owned(), script.to_owned()], wake)?;
+        // Long enough for it to be gone, so that the first request finds the connection closed.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        Ok(client)
+    });
+    let mut rig = rig_with_debugger(Setup::default(), adapter);
+
+    rig.app.run_action(Action::Debug);
+
+    rig.wait_for("what it said", |rig| {
+        rig.said_has("the debug adapter went away") && rig.said_has("(it said: need 3.8 or later)")
+    });
+    rig.wait_for("the tab to show it", |rig| {
+        let tab = rig.tab_text();
+        tab.contains("[the adapter said:]") && tab.contains("python 3.6 is too old")
+    });
+}
+
+#[test]
 fn an_adapter_that_goes_away_without_a_word_has_no_said_line() {
     let mut rig = debugging(|adapter, _root| {
         adapter.answer_initialize(json!({}));

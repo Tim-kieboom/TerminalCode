@@ -311,9 +311,19 @@ impl App {
         let initialize = match client.initialize(&InitializeArguments::new(adapter_id)) {
             Ok(reply) => reply,
             Err(error) => {
-                feeder.text(format!("\n[{error}]\n").as_bytes());
+                // An adapter that is gone already (it died before the request could be written)
+                // has said why on its standard error, as one that goes later does.
+                let said = client.stderr_tail();
+                let message = match said.is_empty() {
+                    true => error.to_string(),
+                    false => adapter_went_away(&error.to_string(), &said),
+                };
+                if !said.is_empty() {
+                    feeder.text(format!("\n[the adapter said:]\n{}\n", said.join("\n")).as_bytes());
+                }
+                feeder.text(format!("\n[{message}]\n").as_bytes());
                 feeder.finish(127);
-                self.state.notify_error(error.to_string());
+                self.state.notify_error(message);
                 return;
             }
         };
@@ -412,13 +422,9 @@ impl App {
                         .feeder
                         .text(format!("\n[the adapter said:]\n{}\n", said.join("\n")).as_bytes());
                 }
-                let message = match said.last() {
-                    Some(last) => {
-                        format!("the debug adapter went away: {reason} (it said: {last})")
-                    }
-                    None => format!("the debug adapter went away: {reason}"),
-                };
-                active.ending.get_or_insert(message);
+                active
+                    .ending
+                    .get_or_insert(adapter_went_away(&reason, &said));
             }
         }
     }
@@ -1155,6 +1161,14 @@ fn native_adapter() -> Adapter {
             std::env::var("TRCODE_DEBUG_ADAPTER").unwrap_or_else(|_| "lldb-dap".to_owned());
         Client::spawn(&program, &[], wake)
     })
+}
+
+/// What to tell the user when the adapter is gone: why, and its last words when it said any.
+fn adapter_went_away(reason: &str, said: &[String]) -> String {
+    match said.last() {
+        Some(last) => format!("the debug adapter went away: {reason} (it said: {last})"),
+        None => format!("the debug adapter went away: {reason}"),
+    }
 }
 
 /// What to tell the user when the adapter could not be started.
