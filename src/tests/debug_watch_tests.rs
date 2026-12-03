@@ -195,7 +195,11 @@ fn delete_takes_a_watch_away_and_a_watch_outlives_the_session_without_its_value(
 
 impl Rig {
     fn on_the_watches(&mut self) {
-        while self.app.state().debug_view().section() != Section::Watches {
+        // Tab goes round the sections: a few turns reach every one of them.
+        for _ in 0..10 {
+            if self.app.state().debug_view().section() == Section::Watches {
+                break;
+            }
             self.press(KeyCode::Tab);
         }
         assert_eq!(self.app.state().debug_view().section(), Section::Watches);

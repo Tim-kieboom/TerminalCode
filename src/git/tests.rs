@@ -440,8 +440,10 @@ mod stand_in {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         // Another test's child may still hold the file open for writing, and
         // running it is refused ("text file busy") until that child has started.
+        let deadline = Instant::now() + Duration::from_secs(10);
         while let Err(error) = Command::new(&path).arg("--probe").status() {
             assert_eq!(error.kind(), std::io::ErrorKind::ExecutableFileBusy);
+            assert!(Instant::now() < deadline, "the program stayed busy");
             std::thread::sleep(Duration::from_millis(5));
         }
         path

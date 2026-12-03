@@ -73,9 +73,13 @@ fn draw(app: &mut App) -> String {
 
 fn select(app: &mut App, name: &str) {
     press(app, KeyCode::Home);
-    while app.state().explorer().selected_row().unwrap().name != name {
+    for _ in 0..50 {
+        if app.state().explorer().selected_row().unwrap().name == name {
+            return;
+        }
         press(app, KeyCode::Down);
     }
+    panic!("no row called {name}");
 }
 
 fn editor_text(app: &App) -> String {

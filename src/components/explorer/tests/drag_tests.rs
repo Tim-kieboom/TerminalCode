@@ -27,7 +27,9 @@ fn open_explorer(dir: &tempfile::TempDir) -> Explorer {
     layout(&mut explorer);
     explorer.apply(ExplorerCommand::Down).unwrap();
     while explorer.selected_row().unwrap().name != "src" {
+        let before = explorer.selected();
         explorer.apply(ExplorerCommand::Down).unwrap();
+        assert_ne!(before, explorer.selected(), "no row named src");
     }
     explorer.apply(ExplorerCommand::Expand).unwrap();
     layout(&mut explorer);
