@@ -15,7 +15,10 @@ jobs:
   build:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The Raspberry Pi (aarch64) build runs in a Debian Bookworm container: a binary built on the
+    # runner's own Ubuntu would need a newer glibc than Raspberry Pi OS Bookworm has (2.36).
+    container: ${{ matrix.container }}
+    timeout-minutes: ${{ matrix.timeout || 30 }}
     # macOS is best-effort: a failure there does not stop the release.
     continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
@@ -31,12 +34,40 @@ jobs:
           - os: macos-latest
             target: aarch64-apple-darwin
             binary: trcode
+          # Raspberry Pi 3 and newer with 64-bit Raspberry Pi OS (Bookworm and newer). It is not
+          # best-effort: a failure here stops the release. The wasmtime tests run on the ARM
+          # machine itself first, since `--version` never touches the plugin runtime.
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            binary: trcode
+            container: debian:bookworm
+            timeout: 90
     steps:
+      - name: Tools of the Debian container
+        if: matrix.container
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake pkg-config bsdutils tar gzip
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Test on ARM (wasmtime, the plugin runtime and grammar plugins)
+        if: matrix.container
+        run: |
+          cargo test --release --locked -p trcode-syntax plugin_tests
+          cargo test --release --locked -p terminal_code --lib plugins::
       - name: Build
         run: cargo build --release --locked
+      - name: Smoke test
+        if: matrix.container
+        env:
+          TERM: xterm-256color
+        run: |
+          ./target/release/trcode --version
+          # It starts in a terminal of a small screen, opens a file and quits on ctrl+q (0x11).
+          # `script` gives it a terminal and passes our input on; a hang is a failure.
+          echo 'fn main() {}' > /tmp/smoke.rs
+          (sleep 3; printf '\021') | timeout 60 script -qec "stty cols 100 rows 30; ./target/release/trcode /tmp/smoke.rs" /dev/null
       - name: Package
         shell: bash
         run: |
@@ -74,14 +105,24 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      # install.sh of this release: it knows its version, so `curl .../download/vX.Y.Z/install.sh | sh`
+      # installs exactly this release (never the unversioned copy on main).
+      - name: install.sh
+        run: |
+          sed "s/^VERSION=\"@VERSION@\"\$/VERSION=\"${GITHUB_REF_NAME}\"/" install.sh > dist/install.sh
+          if grep -q '^VERSION="@VERSION@"' dist/install.sh; then echo "install.sh has no version"; exit 1; fi
+          sh -n dist/install.sh
+          chmod 755 dist/install.sh
       - name: Checksums
         run: |
           cd dist
           cat *.sha256 > SHA256SUMS
+          sha256sum install.sh >> SHA256SUMS
           rm -f *.sha256
           ls -l
       - name: Draft the release

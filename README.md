@@ -76,6 +76,27 @@ On NixOS, add it as an input and put `inputs.terminal_code.packages.${pkgs.stden
 clipboard; `rust-analyzer` is not included, install it yourself for the language server. `nix develop` gives a shell
 with the Rust toolchain to work on the code.
 
+### Raspberry Pi and other Linux, without Nix
+
+Every release has a build for 64-bit ARM (`aarch64-unknown-linux-gnu`: a Raspberry Pi 3 or newer with the 64-bit Raspberry Pi OS)
+and one for x86_64, and an `install.sh` that installs the one for your machine. Run the `install.sh` of the release you want
+(its address is on the release's page; the script knows its own version, so what runs is what that release ships):
+
+```bash
+curl -fsSL https://github.com/Tim-kieboom/TerminalCode/releases/download/vX.Y.Z/install.sh | sh
+```
+
+It downloads the release's archive, checks it against the release's `SHA256SUMS`, and puts `trcode` in `~/.local/bin` (no
+`sudo`; `TRCODE_INSTALL_DIR` picks another folder, and it says when that folder is not on your `PATH`). Running the
+`install.sh` of a newer release updates the program; to remove it, delete `~/.local/bin/trcode` (and, if you want, the
+config folder). Nothing else has to be installed: the clipboard works from the program itself, and over SSH through the
+terminal (OSC 52, if your terminal allows it).
+
+Limits: Raspberry Pi OS **Bookworm (Debian 12) or newer** (the builds need glibc 2.36); 32-bit Raspberry Pi OS (armv7) is not
+supported, because the plugin runtime has no 32-bit ARM support: use the 64-bit OS on a Pi 3 or newer. The Raspberry Pi
+build is built and its plugin tests are run on a real ARM machine in the release workflow, and a failure there stops the
+release, but it has not been run on a Pi by hand.
+
 **`.envrc` and `direnv`:** when the project folder (or a folder above it) has an `.envrc` and `direnv` is installed,
 `trcode` loads its environment (`direnv export json`) before it starts, so test runs, the debugger, the terminal and the
 plugins see the tools of the project's dev shell (`use flake` and the like). It says `direnv: loading ...` while it
