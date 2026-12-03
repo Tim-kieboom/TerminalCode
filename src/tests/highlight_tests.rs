@@ -65,21 +65,30 @@ fn key(rig: &mut Rig, code: KeyCode, modifiers: KeyModifiers) {
         .handle_input(InputEvent::Key(KeyEvent::new(code, modifiers)));
 }
 
-/// The color of the first character of the first `text` found on screen.
+/// The color of the first character of `text`, which has to be on the screen exactly once: the
+/// menus and bars around the editor have words of their own, and a lookup that took the first
+/// place would read the wrong cell once one of them says the same.
 pub(super) fn color_of(terminal: &Terminal<TestBackend>, text: &str) -> Option<Color> {
     let buffer = terminal.backend().buffer();
     let width = usize::from(buffer.area.width);
     let cells = &buffer.content;
+    let mut found = Vec::new();
     for row in 0..usize::from(buffer.area.height) {
         let line: String = (0..width)
             .map(|col| cells[row * width + col].symbol())
             .collect();
-        if let Some(col) = line.find(text) {
-            let col = line[..col].chars().count();
-            return cells[row * width + col].fg.into();
+        for (byte, _) in line.match_indices(text) {
+            found.push((row, line[..byte].chars().count()));
         }
     }
-    panic!("{text} is not on screen");
+    match found.as_slice() {
+        [(row, col)] => cells[row * width + col].fg.into(),
+        [] => panic!("{text:?} is not on screen"),
+        _ => panic!(
+            "{text:?} is on screen {} times, at (row, column) {found:?}: say a word that is there once",
+            found.len()
+        ),
+    }
 }
 
 #[test]
