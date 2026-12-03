@@ -812,19 +812,24 @@ fn the_light_theme_text_is_darker_than_its_background() {
 
 #[test]
 fn the_light_theme_has_no_literal_colors_in_its_slots_either() {
-    let after = LIGHT_THEME_FILE.split_once("[palette]").unwrap().1;
-    let slots = after.split_once("\n[\"").unwrap().1;
-    let literals: Vec<_> = slots
-        .lines()
-        .filter_map(|line| {
-            let (key, value) = line.split_once('=')?;
-            let value = value.trim().trim_matches('"');
-            (matches!(key.trim(), "text" | "background")
-                && !value.starts_with('@')
-                && value != "black")
-                .then_some(value)
+    let file: toml::Table = toml::from_str(LIGHT_THEME_FILE).unwrap();
+    let literals: Vec<String> = file
+        .iter()
+        .filter(|(name, _)| !matches!(name.as_str(), "palette" | "background"))
+        .flat_map(|(name, slot)| {
+            let slot = slot
+                .as_table()
+                .unwrap_or_else(|| panic!("{name} is no table"));
+            ["text", "background"].into_iter().filter_map(move |key| {
+                let value = slot.get(key)?.as_str().unwrap_or_else(|| {
+                    panic!("{name}.{key} is not a string");
+                });
+                (!value.starts_with('@') && value != "black")
+                    .then(|| format!("{name}.{key} = {value}"))
+            })
         })
         .collect();
+
     assert!(literals.is_empty(), "{literals:?}");
 }
 
