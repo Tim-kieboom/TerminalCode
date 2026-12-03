@@ -15,13 +15,19 @@ fn with_no_theme_chosen_open_theme_makes_nothing_and_says_how_to_make_one() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = app_with_config_dir(dir.path());
 
+    let tabs_before = app.state().workspace().tab_names();
+
     run_from_palette(&mut app, "Open Theme");
 
     let message = app.state().latest_notification().unwrap();
     assert!(message.contains("Theme: New"), "{message}");
     assert!(!dir.path().join("themes").exists());
     assert!(!dir.path().join("theme.toml").exists());
-    assert!(!app.state().workspace().has_tabs() || app.state().editor().buffer().path().is_none());
+    assert_eq!(
+        app.state().workspace().tab_names(),
+        tabs_before,
+        "no tab opened"
+    );
 }
 
 #[test]

@@ -86,9 +86,14 @@ fn enter_closes_the_box_and_is_a_newline() {
 fn without_a_box_tab_indents_as_always() {
     let mut rig = Rig::with_answer(items(&["vec"]));
     rig.type_text("x");
+    assert!(!rig.requests().is_empty(), "the server was asked");
+    // Takes its answer, which is the last thing that could open a box.
     rig.pump_until(|_| true);
-    assert!(rig.app.state().completion_box().is_none() || rig.shown().is_empty());
     rig.press(KeyCode::Esc);
+    assert!(
+        rig.app.state().completion_box().is_none(),
+        "no box is left for Tab to pick from"
+    );
 
     rig.press(KeyCode::Tab);
 

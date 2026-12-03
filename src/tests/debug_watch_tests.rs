@@ -39,6 +39,9 @@ impl Rig {
     }
 }
 
+/// What the area of the watches says while there are none (the pane cuts the rest off).
+const NO_WATCHES: &str = "watches: right-click";
+
 #[test]
 fn w_pins_the_variable_as_a_watch_that_is_evaluated_and_remembered() {
     let mut rig = stopped(|adapter, _| {
@@ -49,6 +52,8 @@ fn w_pins_the_variable_as_a_watch_that_is_evaluated_and_remembered() {
         adapter.respond(id, "evaluate", json!({ "result": "1", "type": "i32" }));
     });
     rig.on_the_variable_a();
+    // The area of the watches says it has none, until one is pinned.
+    assert!(rig.screen().contains(NO_WATCHES), "{}", rig.screen());
 
     rig.press(KeyCode::Char('w'));
 
@@ -60,8 +65,9 @@ fn w_pins_the_variable_as_a_watch_that_is_evaluated_and_remembered() {
         "{}",
         rig.state_file()
     );
+    // The variables show `a` too, so what tells the watch is drawn is the hint going away.
     let screen = rig.screen();
-    assert!(screen.contains("a = 1"), "{screen}");
+    assert!(!screen.contains(NO_WATCHES), "{screen}");
 }
 
 #[test]

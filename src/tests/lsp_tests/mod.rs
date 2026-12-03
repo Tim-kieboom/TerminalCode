@@ -253,6 +253,17 @@ impl Rig {
         }
     }
 
+    /// Takes what the servers sent to the app for `time`.
+    fn pump_for(&mut self, time: Duration) {
+        let end = Instant::now() + time;
+        while Instant::now() < end {
+            while let Ok(event) = self.events.try_recv() {
+                self.app.handle_event(event);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn front_document(&self) -> DocumentId {
         self.app.state().workspace().lsp_documents()[0].id
     }

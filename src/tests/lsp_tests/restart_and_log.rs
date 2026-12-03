@@ -31,18 +31,7 @@ fn running() -> (Rig, Receiver<Message>) {
     (rig, received)
 }
 
-impl Rig {
-    /// Takes what the servers sent to the app for `time`.
-    fn pump_for(&mut self, time: Duration) {
-        let end = Instant::now() + time;
-        while Instant::now() < end {
-            while let Ok(event) = self.events.try_recv() {
-                self.app.handle_event(event);
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-}
+impl Rig {}
 
 fn did_opens(received: &Receiver<Message>) -> usize {
     let mut count = 0;

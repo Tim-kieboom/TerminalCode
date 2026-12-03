@@ -150,6 +150,10 @@ fn the_next_view_action_says_so_when_the_keyboard_is_not_in_a_bar() {
 
     app.do_action(Action::NextBarView);
 
+    assert_eq!(
+        app.state().latest_notification(),
+        Some("the editor is not in a bar")
+    );
     assert!(app.state().is_showing(&ComponentKind::Explorer));
 }
 

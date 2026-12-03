@@ -97,8 +97,8 @@ fn a_message_that_comes_again_is_shown_once() {
     // it is not put up again.
     rig.type_text("x");
     rig.sync();
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    rig.sync();
+    // Takes what the server says again to the app, as it would be shown.
+    rig.pump_for(std::time::Duration::from_millis(300));
 
     let count = rig
         .texts()

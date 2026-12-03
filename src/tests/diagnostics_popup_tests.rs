@@ -436,9 +436,16 @@ fn the_box_stays_inside_a_narrow_screen() {
 
     let text = text_of(&screen);
     assert!(text.contains("Diagnostics"));
-    for row in rows(&screen) {
-        assert_eq!(row.chars().count(), 40);
-    }
+    let message_rows: Vec<String> = rows(&screen)
+        .into_iter()
+        .filter(|row| row.contains("message"))
+        .collect();
+    assert!(!message_rows.is_empty(), "the message is shown: {text}");
+    // The right border of the box is on the screen, not cut off by its edge.
+    assert!(
+        message_rows.iter().all(|row| row.trim_end().ends_with('│')),
+        "{message_rows:?}"
+    );
 }
 
 #[test]
@@ -559,13 +566,17 @@ fn a_long_line_of_the_message_is_wrapped_inside_the_box() {
     press(&mut app, KeyCode::F(7));
     let screen = draw(&mut app, 60, 30);
 
-    let box_rows: Vec<String> = rows(&screen)
+    let word_rows: Vec<String> = rows(&screen)
         .into_iter()
-        .filter(|row| row.contains('│'))
+        // The rows of the box: the editor's line above shows the message too, cut short.
+        .filter(|row| row.contains("│ word"))
         .collect();
-    assert!(box_rows.len() > 2, "{box_rows:?}");
-    // Every row of the box ends inside the box: the right border is on it.
-    assert!(box_rows.iter().all(|row| row.contains('│')), "{box_rows:?}");
+    assert!(word_rows.len() >= 3, "wrapped over rows: {word_rows:?}");
+    // Every row of the message ends with the right border of the box: nothing runs past it.
+    assert!(
+        word_rows.iter().all(|row| row.trim_end().ends_with('│')),
+        "{word_rows:?}"
+    );
 }
 
 #[test]

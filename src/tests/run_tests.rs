@@ -508,7 +508,12 @@ fn an_untitled_buffer_is_left_alone_and_the_run_goes_on() {
     rig.run();
     rig.wait_for_text("hello from the program");
 
-    assert!(rig.said_has("not saved: it has no file yet") || rig.said_has("nothing to save"));
+    // Said, and not "nothing to save": the buffer was modified, and it was left as it was.
+    assert!(
+        rig.said_has("not saved: it has no file yet"),
+        "{:?}",
+        rig.said()
+    );
 }
 
 #[test]

@@ -55,15 +55,17 @@ fn while_the_program_is_stopped_the_toolbar_says_paused_with_a_button_for_each_c
     let screen = rig.screen();
 
     assert!(screen.contains("paused"), "{screen}");
-    for glyph in ["▶", "↷", "↓", "↑", "↻", "■"] {
-        assert!(
-            screen.contains(glyph),
-            "{glyph} is not on the screen: {screen}"
-        );
-    }
     // In the middle of the editor, on its first line of text (the tab bar is above it).
     let toolbar = rig.row_of("paused");
     assert_eq!(toolbar, rig.row_of("main.rs") + 1, "{screen}");
+    // The buttons are on that row: the gutter arrow and the pane have a `▶` of their own.
+    let toolbar_row = screen.lines().nth(usize::from(toolbar)).unwrap();
+    for glyph in ["▶", "↷", "↓", "↑", "↻", "■"] {
+        assert!(
+            toolbar_row.contains(glyph),
+            "{glyph} is not on the toolbar: {toolbar_row}"
+        );
+    }
 }
 
 #[test]

@@ -549,15 +549,16 @@ fn shift_home_and_shift_end_jump_to_the_ends() {
     rig.press(KeyCode::Home, KeyModifiers::SHIFT);
     rig.draw();
     assert!(rig.screen().contains('↑'), "{}", rig.screen());
-    assert!(
-        rig.screen().contains("\n") && rig.screen().contains(" 1 "),
-        "{}",
-        rig.screen()
-    );
+    // The last of the hundred lines has scrolled off: the view is at the start of the history.
+    assert!(!rig.screen().contains("100"), "{}", rig.screen());
 
     rig.press(KeyCode::End, KeyModifiers::SHIFT);
     rig.draw();
     assert!(!rig.screen().contains('↑'));
+    assert!(
+        rig.screen().contains("100"),
+        "back at the end of the history"
+    );
 }
 
 #[test]

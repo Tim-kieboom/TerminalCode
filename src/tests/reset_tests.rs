@@ -226,7 +226,7 @@ fn a_reset_works_with_every_tab_closed() {
     fs::write(dir.path().join("settings.json"), "mine").unwrap();
     let mut app = app_in(dir.path());
     run_from_palette(&mut app, "Close All");
-    assert!(!app.state().workspace().has_tabs() || app.state().editor().buffer().path().is_none());
+    assert!(!app.state().workspace().has_tabs(), "every tab is closed");
 
     reset(&mut app, "Reset Settings");
 

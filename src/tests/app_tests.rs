@@ -89,7 +89,11 @@ fn plugin_view_event_updates_state_and_requests_redraw() {
     app.handle_event(plugin_text("hello"));
 
     let view = app.state().plugin_view(&PluginViewId::new("test.view"));
-    assert!(view.is_some());
+    let said = ViewNode::Lines(vec![ViewLine {
+        text: "hello".into(),
+        slot: "none".into(),
+    }]);
+    assert_eq!(view.unwrap().content(), &said);
     assert!(app.needs_redraw());
 }
 
@@ -578,8 +582,11 @@ fn tab_indents_and_shift_tab_outdents() {
     press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
     assert_eq!(buffer_text(&app), "x   ");
 
-    press(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
-    assert_eq!(buffer_text(&app), "x   ");
+    // Shift+Tab takes a level of the indentation the line starts with away.
+    let mut indented = App::default();
+    type_str(&mut indented, "    x");
+    press(&mut indented, KeyCode::BackTab, KeyModifiers::SHIFT);
+    assert_eq!(buffer_text(&indented), "x");
 }
 
 #[test]
