@@ -6,6 +6,7 @@ use super::support::key;
 use crate::app::App;
 use crate::components::prepare_and_render;
 use crate::event::action::Action;
+use crate::ui::theme::ThemeVariant;
 
 fn press(code: KeyCode) -> InputEvent {
     key(code, KeyModifiers::NONE)
@@ -46,13 +47,29 @@ fn f1_and_alt_p_open_the_palette() {
 }
 
 #[test]
-fn an_empty_query_lists_every_palette_action() {
+fn an_empty_query_lists_every_palette_action_and_a_new_theme_from_each_template() {
     let mut app = App::default();
 
     open(&mut app);
 
-    // Plus the four built-in themes a new theme can start from.
-    assert_eq!(titles(&app).len(), Action::palette_actions().len() + 4);
+    let listed = titles(&app);
+    let missing_actions: Vec<_> = Action::palette_actions()
+        .iter()
+        .filter_map(Action::title)
+        .filter(|title| !listed.contains(title))
+        .collect();
+    let missing_themes: Vec<_> = ThemeVariant::ALL
+        .iter()
+        .map(|variant| format!("Theme: New from {}", variant.title()))
+        .filter(|title| !listed.contains(&title.as_str()))
+        .collect();
+    assert_eq!(missing_actions, Vec::<&str>::new());
+    assert_eq!(missing_themes, Vec::<String>::new());
+    assert_eq!(
+        listed.len(),
+        Action::palette_actions().len() + ThemeVariant::ALL.len(),
+        "nothing else is listed: {listed:?}"
+    );
 }
 
 #[test]
