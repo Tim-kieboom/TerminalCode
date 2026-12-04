@@ -21,9 +21,10 @@ use crate::ui::backdrop;
 use crate::ui::theme::Theme;
 
 /// The keys under the list, most useful first; what does not fit is left out.
-const HELP: [(&str, &str); 11] = [
+const HELP: [(&str, &str); 12] = [
     ("enter", "do it"),
     ("i", "install"),
+    ("a", "install all"),
     ("/", "search"),
     ("I", "update all"),
     ("d", "about"),
@@ -49,6 +50,8 @@ pub(crate) enum Command {
     /// The likeliest thing for the plugin chosen.
     Primary,
     Install,
+    /// Install, and turn on, the plugins of the bundle chosen.
+    InstallAll,
     /// Update every plugin that has a newer version.
     UpdateAll,
     /// Read what the plugin says about itself.
@@ -79,6 +82,7 @@ impl Command {
             KeyCode::Enter => Self::Primary,
             KeyCode::Char('I') => Self::UpdateAll,
             KeyCode::Char('i' | 'u') => Self::Install,
+            KeyCode::Char('a') => Self::InstallAll,
             KeyCode::Char('d') => Self::Describe,
             KeyCode::Char('k') => Self::BindKey,
             KeyCode::Char('x') | KeyCode::Delete => Self::Remove,
@@ -145,7 +149,9 @@ pub(crate) enum Group {
     /// so that one plugin can be found by name (otherwise it is under its bundle).
     Inside,
     /// A bundle. Its `id` is the bundle's, which no plugin has; Enter opens and closes it.
-    Header,
+    /// `installs` is whether it has a plugin to install or to turn on: the row then has a
+    /// button for that, which does what `a` does.
+    Header { installs: bool },
     /// A plugin under the bundle with this id, listed while that bundle is open and nothing is
     /// searched for.
     Member(Box<str>),
@@ -248,7 +254,7 @@ impl PluginList {
             .all
             .iter()
             .filter(|row| match &row.group {
-                Group::Plain | Group::Header => query.matches(row.subject()),
+                Group::Plain | Group::Header { .. } => query.matches(row.subject()),
                 Group::Inside => searching && query.matches(row.subject()),
                 Group::Member(bundle) => !searching && self.open.contains(bundle),
             })
@@ -264,7 +270,7 @@ impl PluginList {
     pub(crate) fn selected_is_bundle(&self) -> bool {
         self.rows
             .get(self.selected)
-            .is_some_and(|row| row.group == Group::Header)
+            .is_some_and(|row| matches!(row.group, Group::Header { .. }))
     }
 
     /// The bundles that are open.
@@ -285,7 +291,7 @@ impl PluginList {
         let Some(row) = self
             .rows
             .get(self.selected)
-            .filter(|row| row.group == Group::Header)
+            .filter(|row| matches!(row.group, Group::Header { .. }))
         else {
             return;
         };
@@ -463,6 +469,23 @@ impl PluginList {
         );
         let index = top + usize::from(row - list.y);
         (index < self.rows.len()).then_some(index)
+    }
+
+    /// Whether a screen cell is on the button of a bundle row (the label at its right end).
+    pub(crate) fn install_all_button_at(&self, screen: Rect, column: u16, row: u16) -> bool {
+        let Some(shown) = self
+            .row_at(screen, column, row)
+            .and_then(|at| self.rows.get(at))
+        else {
+            return false;
+        };
+        if !matches!(shown.group, Group::Header { installs: true }) {
+            return false;
+        }
+        let list = self.rows_area(screen);
+        let end = list.x + list.width.saturating_sub(1);
+        let start = end.saturating_sub(INSTALL_ALL.width() as u16);
+        (start..end).contains(&column)
     }
 
     /// Selects the row at `index`, if there is one.
@@ -695,13 +718,13 @@ impl PluginList {
         // The symbol keeps its own color, except on the selected row, which is one color.
         let symbol = match (selected, &row.group) {
             (true, _) => base,
-            (false, Group::Header) => theme.style("pane.title"),
+            (false, Group::Header { .. }) => theme.style("pane.title"),
             (false, _) => theme.style(row.mark.slot()),
         };
         // A bundle shows whether it is open; a member is moved in under it.
         let glyph = match &row.group {
-            Group::Header if self.open.contains(&row.id) => "▾",
-            Group::Header => "▸",
+            Group::Header { .. } if self.open.contains(&row.id) => "▾",
+            Group::Header { .. } => "▸",
             _ => row.mark.symbol(),
         };
         let faint = match selected {
@@ -721,11 +744,11 @@ impl PluginList {
         if !row.tags.is_empty() {
             spans.push(Span::styled(format!("  {}", tags_text(&row.tags)), faint));
         }
-        if let Some(source) = &row.source {
+        if let Some(source) = right_label(row) {
             let used: usize = spans.iter().map(|span| span.content.width()).sum();
             let room = width.saturating_sub(used + source.width() + 1);
             spans.push(Span::styled(" ".repeat(room.max(2)), base));
-            spans.push(Span::styled(source.clone(), faint));
+            spans.push(Span::styled(source.to_owned(), faint));
         }
         Line::from(spans).style(base)
     }
@@ -764,8 +787,20 @@ fn tags_width(row: &Row) -> usize {
     }
 }
 
+/// What is at the right end of a row: the source of a plugin of another index, or the button
+/// of a bundle that has something to install.
+fn right_label(row: &Row) -> Option<&str> {
+    match (&row.group, &row.source) {
+        (Group::Header { installs: true }, _) => Some(INSTALL_ALL),
+        (_, source) => source.as_deref(),
+    }
+}
+
+/// The button of a bundle row, which does what `a` does.
+const INSTALL_ALL: &str = "[a] install all";
+
 fn source_width(row: &Row) -> usize {
-    row.source.as_ref().map_or(0, |source| source.width() + 2)
+    right_label(row).map_or(0, |label| label.width() + 2)
 }
 
 /// The tags as the box lists them: what a plugin is, then the languages, a dot between.

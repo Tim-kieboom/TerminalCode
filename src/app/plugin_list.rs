@@ -19,7 +19,7 @@ use crate::components::popups::plugin_readme::{self, Body, Readme};
 use crate::event::Event;
 use crate::event::action::Action;
 use crate::persist::saved_state::Place;
-use crate::plugins::index::{Availability, Entry as IndexEntry, Index};
+use crate::plugins::index::{Availability, Bundle, Entry as IndexEntry, Index};
 use crate::plugins::install::{self, InstallError, JobEvent, Policy, Stage};
 use crate::plugins::manifest::{Host, Installed, is_newer};
 use crate::plugins::tags::Tag;
@@ -85,6 +85,33 @@ fn tags_of(installed: &Installed, entry: Option<&IndexEntry>) -> Vec<Tag> {
     }
 }
 
+/// One step of installing a bundle.
+#[derive(Debug, Clone)]
+enum Step {
+    /// Download the plugin and ask what it may do (as for any install).
+    Install(Box<IndexEntry>),
+    /// A plugin that is installed and off: turn it on (which asks, when it has not been allowed
+    /// what it asks for now).
+    TurnOn(Box<str>),
+}
+
+/// A bundle that is being installed, and what came of it.
+#[derive(Debug, Default)]
+struct BundleRun {
+    name: String,
+    /// The plugins that were downloaded.
+    installed: Vec<Box<str>>,
+    /// The plugins that were off and were asked to be turned on.
+    turned_on: Vec<Box<str>>,
+    /// A plugin that did not come, with why (a network error: the rest went on).
+    failed: Vec<String>,
+    /// The members this editor cannot install.
+    unavailable: Vec<String>,
+    /// What stopped the run: a download that is not what was promised.
+    tampered: Option<String>,
+    cancelled: bool,
+}
+
 /// An install that is running.
 #[derive(Debug)]
 pub(super) struct Job {
@@ -119,6 +146,10 @@ pub(super) struct Store {
     /// The bundles that are open in the list; the list is made again after most things, and
     /// keeps them open.
     open_bundles: HashSet<Box<str>>,
+    /// What is left to do of the bundle being installed, in order.
+    bundle_steps: VecDeque<Step>,
+    /// The bundle being installed, and what came of it so far.
+    bundle_run: Option<BundleRun>,
 }
 
 impl Store {
@@ -388,15 +419,20 @@ impl App {
                     tags.push(tag);
                 }
             }
+            let (steps, _) = self.bundle_plan(bundle);
+            let installs = !steps.is_empty();
             blocks.push(Row {
-                group: Group::Header,
+                group: Group::Header { installs },
                 id: bundle.id.as_str().into(),
                 name: bundle.name.clone(),
                 version: String::new(),
                 state,
                 tags,
                 source: None,
-                detail: bundle.description.clone(),
+                detail: match installs {
+                    true => format!("{} · a installs what is missing", bundle.description),
+                    false => bundle.description.clone(),
+                },
                 description: bundle.description.clone(),
                 mark: Mark::NotInstalled,
                 grey: false,
@@ -610,6 +646,10 @@ impl App {
             {
                 job.cancel.store(true, Ordering::Relaxed);
                 self.plugins.store.queue.clear();
+                self.plugins.store.bundle_steps.clear();
+                if let Some(run) = &mut self.plugins.store.bundle_run {
+                    run.cancelled = true;
+                }
                 if let Some(list) = self.state.plugin_list_mut() {
                     list.set_busy(Some("stopping".to_owned()));
                 }
@@ -656,6 +696,10 @@ impl App {
                     self.plugins.store.open_bundles = list.open_bundles().clone();
                 }
             }
+            Command::InstallAll if self.chosen_is_bundle() => self.install_bundle(&chosen),
+            Command::InstallAll => self.state.notify(
+                "a installs all the plugins of a bundle: choose a bundle (i installs this plugin)",
+            ),
             Command::Install
             | Command::Describe
             | Command::BindKey
@@ -664,9 +708,8 @@ impl App {
             | Command::Place
                 if self.chosen_is_bundle() =>
             {
-                self.state.notify(
-                "this is a bundle: enter opens it, and its plugins are installed one by one (installing all of them is not built yet)",
-                )
+                self.state
+                    .notify("this is a bundle: enter opens it, and a installs all its plugins")
             }
             Command::Primary => match self.next_for(&chosen) {
                 Next::Install => self.install_plugin(&chosen),
@@ -831,10 +874,15 @@ impl App {
                     stage,
                 }));
             };
-            let result = install::install(&entry, &dir, Host::THIS, policy, &cancel, progress)
-                .map(|_| ())
-                .map_err(|error| error.to_string());
-            let _ = events.blocking_send(Event::PluginJob(JobEvent::Done { id, update, result }));
+            let outcome = install::install(&entry, &dir, Host::THIS, policy, &cancel, progress);
+            let tampered = outcome.as_ref().is_err_and(InstallError::is_tampering);
+            let result = outcome.map(|_| ()).map_err(|error| error.to_string());
+            let _ = events.blocking_send(Event::PluginJob(JobEvent::Done {
+                id,
+                update,
+                result,
+                tampered,
+            }));
         });
         self.show_plugin_list(Some(&chosen));
     }
@@ -899,8 +947,14 @@ impl App {
                     list.set_busy(Some(format!("{id}: {what}")));
                 }
             }
-            JobEvent::Done { id, update, result } => {
+            JobEvent::Done {
+                id,
+                update,
+                result,
+                tampered,
+            } => {
                 self.plugins.store.job = None;
+                self.note_bundle_step(&id, &result, tampered);
                 if let Some(list) = self.state.plugin_list_mut() {
                     list.set_busy(None);
                 }
@@ -1030,6 +1084,7 @@ impl App {
     /// Starts the next update of "update all" when nothing is being installed and no
     /// question is open: the answers come first, the downloads go on after them.
     pub(super) fn continue_updates(&mut self) {
+        self.continue_bundle();
         if self.plugins.store.job.is_some()
             || self.plugins.store.queue.is_empty()
             || !self.plugins.manager.waiting.is_empty()
@@ -1042,6 +1097,198 @@ impl App {
         }
         if let Some(entry) = self.plugins.store.queue.pop_front() {
             self.start_install(entry, true);
+        }
+    }
+
+    // --- install a bundle ---
+
+    /// What installing the bundle takes: its members that are not installed and that this editor
+    /// can install (to download), and those installed and off (to turn on), in the bundle's order;
+    /// and the names of the members that cannot be installed here.
+    fn bundle_plan(&self, bundle: &Bundle) -> (Vec<Step>, Vec<String>) {
+        let manager = &self.plugins.manager;
+        let mut steps = Vec::new();
+        let mut unavailable = Vec::new();
+        for id in &bundle.members {
+            if manager.installed(id).is_some() {
+                if !manager.is_running(id) && manager.broken(id).is_none() {
+                    steps.push(Step::TurnOn(id.as_str().into()));
+                }
+                continue;
+            }
+            let Some(entry) = self.plugins.store.index.entry(id) else {
+                continue;
+            };
+            match (manager.broken(id), entry.availability(Host::THIS)) {
+                (None, Availability::Ready) => steps.push(Step::Install(Box::new(entry.clone()))),
+                _ => unavailable.push(entry.name.clone()),
+            }
+        }
+        (steps, unavailable)
+    }
+
+    /// The bundle `id` was asked to be installed: the plugins it lacks are downloaded one after
+    /// the other, each asked about as it comes, and those that are off are turned on.
+    fn install_bundle(&mut self, id: &str) {
+        let Some(bundle) = self
+            .plugins
+            .store
+            .index
+            .bundles
+            .iter()
+            .find(|bundle| bundle.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        let (steps, unavailable) = self.bundle_plan(&bundle);
+        if steps.is_empty() {
+            let rest = match unavailable.is_empty() {
+                true => String::new(),
+                false => format!(" (not available here: {})", unavailable.join(", ")),
+            };
+            self.state.notify(format!(
+                "{}: everything that can be installed here is installed and on{rest}",
+                bundle.name
+            ));
+            return;
+        }
+        self.plugins.store.bundle_steps = steps.into();
+        self.plugins.store.bundle_run = Some(BundleRun {
+            name: bundle.name,
+            unavailable,
+            ..BundleRun::default()
+        });
+        self.continue_bundle();
+    }
+
+    /// What a click on the button of the bundle row chosen does.
+    pub(super) fn install_chosen_bundle(&mut self) {
+        let Some(chosen) = self
+            .state
+            .plugin_list_mut()
+            .filter(|list| !list.is_busy() && list.selected_is_bundle())
+            .and_then(|list| list.selected_id().map(str::to_owned))
+        else {
+            return;
+        };
+        self.install_bundle(&chosen);
+    }
+
+    /// Does the next step of the bundle when nothing is being installed and no question is open:
+    /// the answers come first, as for "update all".
+    fn continue_bundle(&mut self) {
+        if self.plugins.store.bundle_run.is_none()
+            || self.plugins.store.job.is_some()
+            || !self.plugins.manager.waiting.is_empty()
+            || !self.bundle_may_go_on()
+        {
+            return;
+        }
+        while let Some(step) = self.plugins.store.bundle_steps.pop_front() {
+            match step {
+                Step::Install(entry) => {
+                    self.start_install(*entry, false);
+                    return;
+                }
+                Step::TurnOn(id) => {
+                    if self.plugins.manager.is_running(&id) {
+                        continue;
+                    }
+                    if let Some(run) = &mut self.plugins.store.bundle_run {
+                        run.turned_on.push(id.clone());
+                    }
+                    self.toggle_in_list(&id);
+                    // It may ask what the plugin may do: the answer comes first.
+                    if !self.plugins.manager.waiting.is_empty() || !self.bundle_may_go_on() {
+                        return;
+                    }
+                }
+            }
+        }
+        self.finish_bundle();
+    }
+
+    fn bundle_may_go_on(&self) -> bool {
+        matches!(
+            self.state.popup(),
+            super::state::Popup::None | super::state::Popup::PluginList(_)
+        )
+    }
+
+    /// An install ended: when it was a step of the bundle, what came of it is kept. A download
+    /// that is not what was promised stops the run; any other failure goes on with the rest.
+    fn note_bundle_step(&mut self, id: &str, result: &Result<(), String>, tampered: bool) {
+        let Some(run) = &mut self.plugins.store.bundle_run else {
+            return;
+        };
+        match result {
+            Ok(()) => run.installed.push(id.into()),
+            Err(reason) if *reason == InstallError::Cancelled.to_string() => run.cancelled = true,
+            Err(reason) if tampered => {
+                run.tampered = Some(format!("{id}: {reason}"));
+                self.plugins.store.bundle_steps.clear();
+            }
+            Err(reason) => run.failed.push(format!("{id} ({reason})")),
+        }
+    }
+
+    /// The last step is done: one line says what was installed and what was not.
+    fn finish_bundle(&mut self) {
+        let Some(run) = self.plugins.store.bundle_run.take() else {
+            return;
+        };
+        self.plugins.store.bundle_steps.clear();
+        let running = |id: &str| self.plugins.manager.is_running(id);
+        let ids = |list: Vec<&Box<str>>| {
+            list.iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut parts: Vec<String> = Vec::new();
+        if !run.installed.is_empty() {
+            parts.push(format!("installed {}", ids(run.installed.iter().collect())));
+        }
+        let on: Vec<&Box<str>> = run.turned_on.iter().filter(|id| running(id)).collect();
+        if !on.is_empty() {
+            parts.push(format!("turned on {}", ids(on)));
+        }
+        let off: Vec<&Box<str>> = run
+            .installed
+            .iter()
+            .chain(&run.turned_on)
+            .filter(|id| !running(id))
+            .collect();
+        if !off.is_empty() {
+            parts.push(format!("left off: {}", ids(off)));
+        }
+        if !run.failed.is_empty() {
+            parts.push(format!("failed: {}", run.failed.join(", ")));
+        }
+        if !run.unavailable.is_empty() {
+            parts.push(format!(
+                "not available here: {}",
+                run.unavailable.join(", ")
+            ));
+        }
+        if run.cancelled {
+            parts.insert(0, "stopped".to_owned());
+        }
+        match run.tampered {
+            Some(what) => self.state.notify_error(format!(
+                "{}: stopped at {what}: it is not what the index promised, so nothing of it was installed and the rest was not tried",
+                run.name
+            )),
+            None if parts.is_empty() => self
+                .state
+                .notify(format!("{}: nothing to install", run.name)),
+            None => self
+                .state
+                .notify(format!("{}: {}", run.name, parts.join("; "))),
+        }
+        if self.state.plugin_list_mut().is_some() {
+            self.refresh_plugin_list();
         }
     }
 

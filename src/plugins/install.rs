@@ -153,6 +153,17 @@ pub(crate) enum Stage {
     Installing,
 }
 
+impl InstallError {
+    /// Whether what was downloaded is not what it was promised to be (a hash that does not
+    /// match), which is not a failure to try again.
+    pub(crate) fn is_tampering(&self) -> bool {
+        matches!(
+            self,
+            Self::HashMismatch | Self::AdapterHashMismatch { .. } | Self::NotWhatTheIndexSaid(_)
+        )
+    }
+}
+
 /// What a job on its thread tells the editor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum JobEvent {
@@ -175,6 +186,9 @@ pub(crate) enum JobEvent {
         id: Box<str>,
         update: bool,
         result: Result<(), String>,
+        /// It failed because what came is not what the index (or the manifest) promised: a
+        /// changed file, or an index out of step. A run of several installs stops there.
+        tampered: bool,
     },
 }
 
