@@ -1217,3 +1217,160 @@ fn a_plugin_that_is_not_installed_cannot_get_a_key() {
     assert!(!rig.capturing());
     assert!(rig.notification().unwrap().contains("not installed"));
 }
+
+// --- language bundles ---
+
+/// An official index with a Go bundle of two plugins (one of them needs a newer plugin API than
+/// this editor has), a plugin of no bundle, and a plugin that is in no bundle but named like one.
+fn bundle_index() -> String {
+    let entry = |id: &str, name: &str, description: &str, abi: &str, tags: &str| {
+        format!(
+            r#"{{"id":"{id}","name":"{name}","description":"{description}","version":"1.0.0","manifest":"http://127.0.0.1:9/m","module":"http://127.0.0.1:9/w","sha256":"{}","abi":"{abi}","tags":[{tags}]}}"#,
+            "0".repeat(64)
+        )
+    };
+    let plugins = [
+        entry(
+            "go-syntax",
+            "Go Syntax",
+            "Colors Go",
+            "1.12",
+            r#""syntax","go""#,
+        ),
+        entry(
+            "go-debug",
+            "Go Debug",
+            "Debugs Go",
+            "1.99",
+            r#""debugger","go""#,
+        ),
+        entry(
+            "zig-syntax",
+            "Zig Syntax",
+            "Colors Zig",
+            "1.12",
+            r#""syntax","zig""#,
+        ),
+    ];
+    let text = format!(
+        r#"{{"format":1,"bundles":[{{"id":"go","name":"Go bundle","description":"Everything for Go","members":["go-syntax","go-debug"]}}],"plugins":[{}]}}"#,
+        plugins.join(",")
+    );
+    serve(HashMap::from([(
+        "/index.json",
+        Reply::Body(text.into_bytes()),
+    )])) + "/index.json"
+}
+
+#[test]
+fn a_bundle_is_one_closed_row_that_counts_its_members_and_its_plugins_are_not_listed_loose() {
+    let mut rig = rig(bundle_index(), SavedState::default(), nothing);
+
+    rig.open_manager();
+    rig.wait_for_text("Go bundle");
+
+    let screen = rig.screen();
+    assert!(screen.contains("▸ Go bundle"), "{screen}");
+    assert!(
+        screen.contains("0 of 2 installed, 1 not available here"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("#go"),
+        "the bundle is found by the language: {screen}"
+    );
+    // The plugins of a bundle are under it; one of no bundle is listed as it was.
+    assert!(!screen.contains("Go Syntax"), "{screen}");
+    assert!(!screen.contains("Go Debug"), "{screen}");
+    assert!(screen.contains("Zig Syntax"), "{screen}");
+}
+
+#[test]
+fn enter_on_a_bundle_opens_it_with_its_members_indented_and_enter_again_closes_it() {
+    let mut rig = rig(bundle_index(), SavedState::default(), nothing);
+    rig.open_manager();
+    rig.wait_for_text("Go bundle");
+
+    rig.press(KeyCode::Enter);
+    let open = rig.screen();
+    assert!(open.contains("▾ Go bundle"), "{open}");
+    assert!(
+        open.contains("Go Syntax") && open.contains("Go Debug"),
+        "{open}"
+    );
+    // The member the editor cannot run is counted and says why.
+    assert!(
+        open.contains("needs plugin API 1.99") || open.contains("API"),
+        "{open}"
+    );
+    let column = |screen: &str, text: &str| {
+        let line = screen.lines().find(|line| line.contains(text)).unwrap();
+        line.split(text).next().unwrap().chars().count()
+    };
+    assert!(
+        column(&open, "Go Syntax") > column(&open, "Go bundle"),
+        "members are indented: {open}"
+    );
+    assert!(rig.popup_is(|popup| matches!(popup, Popup::PluginList(_))));
+
+    rig.press(KeyCode::Enter);
+    let closed = rig.screen();
+    assert!(closed.contains("▸ Go bundle"), "{closed}");
+    assert!(!closed.contains("Go Syntax"), "{closed}");
+}
+
+#[test]
+fn a_search_lists_the_plugins_of_a_bundle_again_and_enter_on_the_bundle_it_found_opens_it() {
+    let mut rig = rig(bundle_index(), SavedState::default(), nothing);
+    rig.open_manager();
+    rig.wait_for_text("Go bundle");
+
+    rig.type_text("/go");
+    let found = rig.screen();
+    assert!(
+        found.contains("Go Syntax") && found.contains("Go Debug"),
+        "{found}"
+    );
+    assert!(found.contains("Go bundle"), "{found}");
+    assert!(!found.contains("Zig Syntax"), "{found}");
+
+    // Enter keeps the search and gives the list the keyboard; Enter on the bundle clears the
+    // search and opens it in the whole list.
+    rig.press(KeyCode::Enter);
+    rig.press(KeyCode::Enter);
+    let opened = rig.screen();
+    assert!(opened.contains("▾ Go bundle"), "{opened}");
+    assert!(
+        opened.contains("Zig Syntax"),
+        "the search is gone: {opened}"
+    );
+}
+
+#[test]
+fn what_cannot_be_done_with_a_bundle_is_said_and_nothing_is_installed() {
+    let mut rig = rig(bundle_index(), SavedState::default(), nothing);
+    rig.open_manager();
+    rig.wait_for_text("Go bundle");
+
+    rig.type_text("i");
+
+    assert!(
+        rig.notification()
+            .is_some_and(|text| text.contains("bundle"))
+    );
+    assert!(!rig.asking());
+    assert!(!rig.config.path().join("plugins").exists());
+}
+
+#[test]
+fn a_bundle_that_was_opened_stays_open_when_the_list_is_made_again() {
+    let mut rig = rig(bundle_index(), SavedState::default(), nothing);
+    rig.open_manager();
+    rig.wait_for_text("Go bundle");
+    rig.press(KeyCode::Enter);
+
+    rig.type_text("r");
+    rig.pump();
+
+    assert!(rig.screen().contains("▾ Go bundle"));
+}

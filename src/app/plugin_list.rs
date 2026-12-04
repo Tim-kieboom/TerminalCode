@@ -3,7 +3,7 @@
 //! turn on or off, place. Downloading runs on a thread of its own and tells the app
 //! by events; nothing is written in the plugins folder until the module is checked.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +14,7 @@ use ratatui::layout::Position;
 use super::App;
 use crate::components::popups::confirm::Confirm;
 use crate::components::popups::menu::{Entry, Menu};
-use crate::components::popups::plugin_list::{Command, Mark, Note, PluginList, Row};
+use crate::components::popups::plugin_list::{Command, Group, Mark, Note, PluginList, Row};
 use crate::components::popups::plugin_readme::{self, Body, Readme};
 use crate::event::Event;
 use crate::event::action::Action;
@@ -116,6 +116,9 @@ pub(super) struct Store {
     readmes: HashMap<String, String>,
     /// The updates of "update all" that are still to come, in order.
     queue: VecDeque<IndexEntry>,
+    /// The bundles that are open in the list; the list is made again after most things, and
+    /// keeps them open.
+    open_bundles: HashSet<Box<str>>,
 }
 
 impl Store {
@@ -209,6 +212,7 @@ impl App {
         self.rescan_plugin_folder(&dir);
         self.stop_plugins_that_are_gone();
         let mut list = PluginList::new(self.plugin_rows(), self.plugins.store.shown_note());
+        list.set_open_bundles(self.plugins.store.open_bundles.clone());
         if let Some(id) = chosen {
             list.select(id);
         }
@@ -335,11 +339,87 @@ impl App {
                     description: String::new(),
                     mark: Mark::Broken,
                     grey: true,
+                    group: Group::Plain,
                 }),
                 Ok(_) => {}
             }
         }
-        rows
+        self.with_bundles(rows)
+    }
+
+    /// The rows with the bundles of the index: each bundle's row and its members first, then the
+    /// plugins. A plugin that is in a bundle stays a row of its own, listed only while a search
+    /// is going (`Group::Inside`); under its bundle it is a copy (`Group::Member`), so a plugin
+    /// in two bundles is under both.
+    fn with_bundles(&self, mut rows: Vec<Row>) -> Vec<Row> {
+        let mut blocks: Vec<Row> = Vec::new();
+        for bundle in &self.plugins.store.index.bundles {
+            let members: Vec<Row> = bundle
+                .members
+                .iter()
+                .filter_map(|id| rows.iter().find(|row| *row.id == **id))
+                .cloned()
+                .collect();
+            let installed = members
+                .iter()
+                .filter(|row| self.plugins.manager.installed(&row.id).is_some())
+                .count();
+            let off = members
+                .iter()
+                .filter(|row| {
+                    self.plugins.manager.installed(&row.id).is_some()
+                        && !self.plugins.manager.is_running(&row.id)
+                })
+                .count();
+            let blocked = members
+                .iter()
+                .filter(|row| row.mark == Mark::Unavailable)
+                .count();
+            let mut state = format!("{installed} of {} installed", members.len());
+            if off > 0 {
+                state.push_str(&format!(", {off} off"));
+            }
+            if blocked > 0 {
+                state.push_str(&format!(", {blocked} not available here"));
+            }
+            let mut tags: Vec<Tag> = Vec::new();
+            for tag in members.iter().flat_map(|row| row.tags.iter().copied()) {
+                if tag.kind() == crate::plugins::tags::Kind::Language && !tags.contains(&tag) {
+                    tags.push(tag);
+                }
+            }
+            blocks.push(Row {
+                group: Group::Header,
+                id: bundle.id.as_str().into(),
+                name: bundle.name.clone(),
+                version: String::new(),
+                state,
+                tags,
+                source: None,
+                detail: bundle.description.clone(),
+                description: bundle.description.clone(),
+                mark: Mark::NotInstalled,
+                grey: false,
+            });
+            for mut member in members {
+                member.group = Group::Member(bundle.id.as_str().into());
+                blocks.push(member);
+            }
+        }
+        for row in &mut rows {
+            let inside = self
+                .plugins
+                .store
+                .index
+                .bundles
+                .iter()
+                .any(|bundle| bundle.members.iter().any(|id| **id == *row.id));
+            if inside {
+                row.group = Group::Inside;
+            }
+        }
+        blocks.extend(rows);
+        blocks
     }
 
     fn row_of_entry(&self, entry: &IndexEntry) -> Row {
@@ -358,6 +438,7 @@ impl App {
                         description: entry.description.clone(),
                         mark: Mark::Broken,
                         grey: true,
+                        group: Group::Plain,
                     };
                 }
                 let missing = entry.availability(Host::THIS).missing();
@@ -378,6 +459,7 @@ impl App {
                         false => Mark::NotInstalled,
                     },
                     grey: missing.is_some(),
+                    group: Group::Plain,
                 }
             }
         }
@@ -428,6 +510,7 @@ impl App {
                 .unwrap_or_default(),
             mark,
             grey: false,
+            group: Group::Plain,
         }
     }
 
@@ -567,6 +650,24 @@ impl App {
                 self.fetch_index();
                 self.refresh_plugin_list();
             }
+            Command::Primary if self.chosen_is_bundle() => {
+                if let Some(list) = self.state.plugin_list_mut() {
+                    list.toggle_bundle();
+                    self.plugins.store.open_bundles = list.open_bundles().clone();
+                }
+            }
+            Command::Install
+            | Command::Describe
+            | Command::BindKey
+            | Command::Remove
+            | Command::Toggle
+            | Command::Place
+                if self.chosen_is_bundle() =>
+            {
+                self.state.notify(
+                "this is a bundle: enter opens it, and its plugins are installed one by one (installing all of them is not built yet)",
+                )
+            }
             Command::Primary => match self.next_for(&chosen) {
                 Next::Install => self.install_plugin(&chosen),
                 Next::Update => self.ask_to_update(&chosen),
@@ -596,6 +697,12 @@ impl App {
                 )),
             },
         }
+    }
+
+    fn chosen_is_bundle(&mut self) -> bool {
+        self.state
+            .plugin_list_mut()
+            .is_some_and(|list| list.selected_is_bundle())
     }
 
     fn say_about_install(&mut self, id: &str) {

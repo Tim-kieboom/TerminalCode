@@ -4,6 +4,8 @@
 //! removes, `space` turns on or off, `p` places, `r` asks the index again, Esc closes
 //! (while something is downloading it stops that instead).
 
+use std::collections::HashSet;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -132,9 +134,27 @@ impl Mark {
     }
 }
 
+/// Where a row stands in the list: a plugin of its own, or a part of a language bundle (one row
+/// that stands for the plugins of a language, with them under it).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) enum Group {
+    /// A plugin that is in no bundle: always listed.
+    #[default]
+    Plain,
+    /// A plugin that is in a bundle, as a row of its own: listed only while a search is going,
+    /// so that one plugin can be found by name (otherwise it is under its bundle).
+    Inside,
+    /// A bundle. Its `id` is the bundle's, which no plugin has; Enter opens and closes it.
+    Header,
+    /// A plugin under the bundle with this id, listed while that bundle is open and nothing is
+    /// searched for.
+    Member(Box<str>),
+}
+
 /// One plugin as the list shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Row {
+    pub group: Group,
     pub id: Box<str>,
     pub name: String,
     pub version: String,
@@ -180,6 +200,8 @@ pub(crate) struct PluginList {
     selected: usize,
     /// What was typed in the search box.
     query: String,
+    /// The bundles that are open (their members are listed under them).
+    open: HashSet<Box<str>>,
     /// The search box has the keyboard.
     typing: bool,
     /// What the index is: from this version, cached, fetched, or why it is not.
@@ -195,6 +217,7 @@ impl PluginList {
             rows,
             selected: 0,
             query: String::new(),
+            open: HashSet::new(),
             typing: false,
             note,
             busy: None,
@@ -211,17 +234,68 @@ impl PluginList {
     /// Takes the rows the search lets through out of `all`, keeping the plugin chosen.
     fn refilter(&mut self) {
         let chosen = self.selected_id().map(Box::<str>::from);
+        self.refilter_with(chosen);
+    }
+
+    fn refilter_keeping(&mut self, id: &str) {
+        self.refilter_with(Some(id.into()));
+    }
+
+    fn refilter_with(&mut self, chosen: Option<Box<str>>) {
         let query = Query::parse(&self.query);
+        let searching = !self.query.is_empty();
         self.rows = self
             .all
             .iter()
-            .filter(|row| query.matches(row.subject()))
+            .filter(|row| match &row.group {
+                Group::Plain | Group::Header => query.matches(row.subject()),
+                Group::Inside => searching && query.matches(row.subject()),
+                Group::Member(bundle) => !searching && self.open.contains(bundle),
+            })
             .cloned()
             .collect();
         self.selected = chosen
             .and_then(|id| self.rows.iter().position(|row| row.id == id))
             .unwrap_or(0)
             .min(self.rows.len().saturating_sub(1));
+    }
+
+    /// Whether the plugin chosen is a bundle.
+    pub(crate) fn selected_is_bundle(&self) -> bool {
+        self.rows
+            .get(self.selected)
+            .is_some_and(|row| row.group == Group::Header)
+    }
+
+    /// The bundles that are open.
+    pub(crate) fn open_bundles(&self) -> &HashSet<Box<str>> {
+        &self.open
+    }
+
+    /// Opens these bundles (and no other), as they were when the list was made last.
+    pub(crate) fn set_open_bundles(&mut self, open: HashSet<Box<str>>) {
+        self.open = open;
+        self.refilter();
+    }
+
+    /// Opens the bundle chosen, or closes it. A search is forgotten first (a bundle shows its
+    /// members only when nothing is searched for), so Enter on a bundle that a search found
+    /// opens it in the whole list.
+    pub(crate) fn toggle_bundle(&mut self) {
+        let Some(row) = self
+            .rows
+            .get(self.selected)
+            .filter(|row| row.group == Group::Header)
+        else {
+            return;
+        };
+        let id = row.id.clone();
+        self.query.clear();
+        self.typing = false;
+        if !self.open.remove(&id) {
+            self.open.insert(id.clone());
+        }
+        self.refilter_keeping(&id);
     }
 
     /// Opens the search box: what was typed before is still in it.
@@ -619,9 +693,16 @@ impl PluginList {
             (false, false) => theme.style("explorer.file"),
         };
         // The symbol keeps its own color, except on the selected row, which is one color.
-        let symbol = match selected {
-            true => base,
-            false => theme.style(row.mark.slot()),
+        let symbol = match (selected, &row.group) {
+            (true, _) => base,
+            (false, Group::Header) => theme.style("pane.title"),
+            (false, _) => theme.style(row.mark.slot()),
+        };
+        // A bundle shows whether it is open; a member is moved in under it.
+        let glyph = match &row.group {
+            Group::Header if self.open.contains(&row.id) => "▾",
+            Group::Header => "▸",
+            _ => row.mark.symbol(),
         };
         let faint = match selected {
             true => base,
@@ -629,7 +710,7 @@ impl PluginList {
         };
         let name_pad = name_width - row_text_width(row);
         let mut spans = vec![
-            Span::styled(format!(" {} ", row.mark.symbol()), symbol),
+            Span::styled(format!("{} {glyph} ", " ".repeat(indent_of(row))), symbol),
             Span::styled(row.name.clone(), base),
         ];
         if !row.version.is_empty() {
@@ -652,11 +733,20 @@ impl PluginList {
 
 /// The width of the name and the version, as they are drawn.
 fn row_text_width(row: &Row) -> usize {
-    row.name.width()
+    indent_of(row)
+        + row.name.width()
         + match row.version.is_empty() {
             true => 0,
             false => 1 + row.version.width(),
         }
+}
+
+/// The columns a member is moved to the right, under its bundle.
+fn indent_of(row: &Row) -> usize {
+    match row.group {
+        Group::Member(_) => 2,
+        _ => 0,
+    }
 }
 
 /// The tags as they are drawn: `#git #rust`.
