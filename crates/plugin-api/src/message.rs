@@ -355,17 +355,23 @@ pub enum FromPlugin {
     /// Plugin API 1.11.
     Popup { title: String, text: String },
     /// Starts the program `program` under the debugger, in the editor's terminal tab for it
-    /// (needs [`Capability::DebugStart`]): the editor runs `lldb-dap` (or the adapter the user
-    /// named) as it does for its own Debug, with the arguments `args`, the variables `env`
-    /// (`NAME=value`) and in `cwd`, a folder of the project as a path from its root with `/`
-    /// (the root when empty; no `..`), and the breakpoints of the user. The program is a path
-    /// of an executable the plugin has built. The folder must be trusted
-    /// ([`Refusal::Untrusted`]); a session that is going is [`Refusal::Busy`]. The answer
-    /// is [`ToPlugin::Done`] when the session was started, or [`ToPlugin::Refused`] with
-    /// [`Refusal::Failed`] (no debug adapter, say). Plugin API 1.11.
+    /// (needs [`Capability::DebugStart`]): the debugger plugin of `language` debugs it (the
+    /// editor asks it as for the Debug key, with the program as built already: no build), with
+    /// the arguments `args`, the variables `env` (`NAME=value`) and in `cwd`, a folder of the
+    /// project as a path from its root with `/` (the root when empty; no `..`), and the
+    /// breakpoints of the user. The program is a path of an executable the plugin has built. The
+    /// folder must be trusted ([`Refusal::Untrusted`]); a session that is going is
+    /// [`Refusal::Busy`]. The answer is [`ToPlugin::Done`] when the session was started, or
+    /// [`ToPlugin::Refused`] with [`Refusal::Failed`] (no debugger for `language`, say). Plugin
+    /// API 1.11; `language` is 1.17.
     Debug {
         request: u64,
         program: String,
+        /// The kind of source file the program is made from, as an extension (`rs`, `go`): it
+        /// names the debugger plugin whose manifest lists it. Empty means `rs`, which is all a
+        /// plugin of API 1.11 to 1.16 could debug.
+        #[serde(default)]
+        language: String,
         #[serde(default)]
         args: Vec<String>,
         #[serde(default)]
@@ -426,6 +432,11 @@ pub struct DebugConfig {
     /// Whether it is built in release mode.
     #[serde(default)]
     pub release: bool,
+    /// A program that is built already, as a whole path, when the session is for one (the
+    /// `Debug` message of a plugin that ran a test): there is nothing to build, and `target` is
+    /// not set. Plugin API 1.17.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
 }
 
 impl DebugConfig {
@@ -437,6 +448,7 @@ impl DebugConfig {
             env: Vec::new(),
             cwd: String::new(),
             release: false,
+            program: None,
         }
     }
 }

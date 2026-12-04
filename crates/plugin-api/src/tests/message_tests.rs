@@ -1276,11 +1276,12 @@ fn the_messages_of_1_11_are_written_as_they_always_will_be() {
     let debug = FromPlugin::Debug {
         request: 7,
         program: "/p/target/debug/deps/fx-1".to_owned(),
+        language: "rs".to_owned(),
         args: vec!["--exact".to_owned(), "a::b".to_owned()],
         env: vec!["K=v".to_owned()],
         cwd: "crates/fx".to_owned(),
     };
-    let text = r#"{"type":"debug","request":7,"program":"/p/target/debug/deps/fx-1","args":["--exact","a::b"],"env":["K=v"],"cwd":"crates/fx"}"#;
+    let text = r#"{"type":"debug","request":7,"program":"/p/target/debug/deps/fx-1","language":"rs","args":["--exact","a::b"],"env":["K=v"],"cwd":"crates/fx"}"#;
     assert_eq!(debug.to_bytes().unwrap(), text.as_bytes());
     assert_eq!(FromPlugin::from_bytes(text.as_bytes()), Ok(debug));
 }
@@ -1295,6 +1296,7 @@ fn a_debug_request_may_leave_out_everything_but_the_program() {
         FromPlugin::Debug {
             request: 1,
             program: "/bin/x".to_owned(),
+            language: String::new(),
             args: Vec::new(),
             env: Vec::new(),
             cwd: String::new(),

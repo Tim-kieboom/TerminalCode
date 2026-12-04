@@ -102,10 +102,11 @@ impl App {
                 plugin,
                 request,
                 program,
+                language,
                 args,
                 env,
                 cwd,
-            } => self.plugin_debug(&plugin, request, (program, args, env), cwd),
+            } => self.plugin_debug(&plugin, request, (program, language, args, env), cwd),
             Notice::DebugFailed {
                 plugin,
                 request,

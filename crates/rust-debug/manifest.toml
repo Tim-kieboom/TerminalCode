@@ -1,7 +1,7 @@
 id = "rust-debug"
 name = "Rust Debugger"
 version = "0.1.0"
-abi = "1.16"
+abi = "1.17"
 wasm = "rust_debug.wasm"
 view = false
 tags = ["debugger", "rust"]

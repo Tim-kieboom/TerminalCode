@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::App;
 use crate::breakpoints::Answer;
@@ -25,7 +25,7 @@ use crate::dap::{
     Variable, VariablesArguments, VariablesResponse,
 };
 use crate::event::Event;
-use crate::launch::{ConfigId, RunConfig};
+use crate::launch::ConfigId;
 use crate::pty::{Feeder, Session, Shell, SpawnConfig};
 use crate::ui::ComponentKind;
 
@@ -258,24 +258,6 @@ impl App {
         self.debug.session.is_some()
     }
 
-    /// Starts `lldb-dap` and the session for a program that is built already, which a plugin
-    /// hands over (the `Debug` message of plugin API 1.11, for a test). This is the one place the
-    /// editor still starts an adapter itself: what the Debug key starts goes through the plugin that
-    /// is the debugger of the file (see `debug_plugin.rs`).
-    pub(super) fn start_native_debug(
-        &mut self,
-        config: &RunConfig,
-        program: PathBuf,
-        feeder: Feeder,
-    ) {
-        self.debug.by_debugger = false;
-        let adapter = self.debug.adapter.clone().unwrap_or_else(native_adapter);
-        let launch = self
-            .native_launch_arguments(config, &program)
-            .map_err(str::to_owned);
-        self.begin_session(config.id(), adapter, "lldb-dap", launch, feeder);
-    }
-
     /// Starts the adapter and the session with it: `launch` are the adapter's own arguments
     /// (the error is why they could not be made), and `adapter_id` is what the client calls
     /// itself in `initialize`. The tab of the configuration `config` shows what goes wrong.
@@ -359,34 +341,6 @@ impl App {
         data.status = Status::Starting;
         data.debugger = adapter_id.to_owned();
         self.needs_redraw = true;
-    }
-
-    /// The arguments of `launch` for `lldb-dap`: the program, how it is run, and that the client
-    /// starts it in a terminal.
-    fn native_launch_arguments(
-        &self,
-        config: &RunConfig,
-        program: &std::path::Path,
-    ) -> Result<Value, &'static str> {
-        let expanded = self.expand_config(config)?;
-        let root = self.project_root();
-        let cwd = match &expanded.cwd {
-            Some(folder) => root.join(folder),
-            None => root,
-        };
-        let env: Vec<String> = expanded
-            .env
-            .iter()
-            .map(|(name, value)| format!("{name}={value}"))
-            .collect();
-        Ok(json!({
-            "program": program,
-            "args": expanded.args,
-            "cwd": cwd,
-            "env": env,
-            "stopOnEntry": false,
-            "runInTerminal": true,
-        }))
     }
 
     /// What the adapter did, or answered: looked at when the app is told of it.
@@ -1152,15 +1106,6 @@ enum Control {
     Over,
     Into,
     Out,
-}
-
-/// Starts the adapter as a program: `lldb-dap`, or what `TRCODE_DEBUG_ADAPTER` names.
-fn native_adapter() -> Adapter {
-    Arc::new(|wake| {
-        let program =
-            std::env::var("TRCODE_DEBUG_ADAPTER").unwrap_or_else(|_| "lldb-dap".to_owned());
-        Client::spawn(&program, &[], wake)
-    })
 }
 
 /// What to tell the user when the adapter is gone: why, and its last words when it said any.

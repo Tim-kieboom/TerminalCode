@@ -9,7 +9,7 @@ use crossterm::event::KeyCode;
 use serde_json::{Value, json};
 
 use super::debug_tests::{is_stopped, scripted};
-use super::run_tests::{Rig, Setup, rig_with};
+use super::run_tests::{Rig, Setup, rig_with, rig_with_debugger};
 use crate::app::state::Popup;
 use crate::components::debug::model::Status;
 use crate::event::action::Action;
@@ -48,16 +48,22 @@ fn session_goes(rig: &Rig) -> bool {
 /// to ask again, as a plugin does when it is told the folder is trusted.
 fn ask_and_trust(rig: &mut Rig) {
     rig.app.refresh_plugin("tests");
-    rig.wait_for("the question about the folder", |rig| {
-        matches!(rig.app.state().popup(), Popup::Confirm(_))
+    rig.wait_for("the question about the folder, or the session", |rig| {
+        matches!(rig.app.state().popup(), Popup::Confirm(_)) || session_goes(rig)
     });
-    rig.press(KeyCode::Char('y'));
-    rig.app.refresh_plugin("tests");
+    if matches!(rig.app.state().popup(), Popup::Confirm(_)) {
+        rig.press(KeyCode::Char('y'));
+        rig.app.refresh_plugin("tests");
+    }
 }
 
 /// A plugin that says `message` when the editor refreshes it, in a project that is trusted.
 fn rig(message: &str, adapter: Option<crate::app::debug::Adapter>) -> Rig {
-    let mut rig = rig_with(Setup::default(), adapter);
+    // A program a plugin asks to debug is debugged by the debugger plugin of its language.
+    let mut rig = match adapter {
+        Some(adapter) => rig_with_debugger(Setup::default(), adapter),
+        None => rig_with(Setup::default(), None),
+    };
     let module = Echo::new(First::Echo)
         .asks_on_byte(ON_REFRESH, b'r', message)
         .build();
@@ -107,7 +113,7 @@ fn a_popup_is_not_opened_over_another_popup() {
 }
 
 #[test]
-fn a_program_a_plugin_asks_to_debug_is_launched_with_its_arguments_in_its_folder() {
+fn a_program_a_plugin_asks_to_debug_is_started_by_the_debugger_of_its_language() {
     let launched: Arc<Mutex<Option<Value>>> = Arc::default();
     let seen = Arc::clone(&launched);
     let adapter = scripted(move |adapter| {
@@ -128,14 +134,18 @@ fn a_program_a_plugin_asks_to_debug_is_launched_with_its_arguments_in_its_folder
 
     rig.wait_for("the launch", |_| launched.lock().unwrap().is_some());
     let launching = launched.lock().unwrap().clone().unwrap();
-    assert_eq!(launching["program"], "/p/target/fx-1");
-    assert_eq!(launching["args"], json!(["--exact", "a::b"]));
-    assert!(
-        launching["env"].as_array().unwrap().contains(&json!("K=v")),
-        "{launching}"
+    // The settings are the debugger plugin's (the stand-in gives the program of the rig).
+    assert_eq!(
+        launching["program"],
+        rig.root.join("program.sh").display().to_string()
     );
     assert_eq!(launching["cwd"], rig.root.display().to_string());
     assert_eq!(launching["runInTerminal"], true);
+    assert!(
+        rig.app.state().debug().debugger.contains("fakedbg"),
+        "{}",
+        rig.app.state().debug().debugger
+    );
     assert!(rig.app.state().terminal().tab_count() >= 1);
 }
 
@@ -158,4 +168,15 @@ fn a_session_a_plugin_started_is_not_restarted_as_a_run_of_the_project() {
     assert!(session_goes(&rig));
     assert!(!is_stopped(&rig.app.state().debug().status));
     assert!(rig.said_has("started by a plugin"), "{:?}", rig.said());
+}
+
+#[test]
+fn a_program_in_a_language_no_debugger_has_is_refused_and_nothing_starts() {
+    let message = r#"{"type":"debug","request":5,"program":"/p/fx","language":"zz","args":[],"env":[],"cwd":""}"#;
+    let mut rig = rig(message, None);
+
+    ask_and_trust(&mut rig);
+    settle(&mut rig);
+
+    assert!(!session_goes(&rig));
 }

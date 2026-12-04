@@ -258,3 +258,29 @@ fn what_the_plugin_is_not_asked_it_does_not_answer() {
     assert!(RustDebug.handle(ToPlugin::Start).is_empty());
     assert!(RustDebug.handle(ToPlugin::Refresh).is_empty());
 }
+
+#[test]
+fn a_program_that_is_built_already_is_not_built_again() {
+    let mut asked = DebugConfig::new("tests: debug");
+    asked.program = Some("/p/target/debug/deps/fx-1".to_owned());
+    asked.args = vec!["--exact".to_owned(), "a::b".to_owned()];
+    asked.env = vec!["K=v".to_owned()];
+    asked.cwd = "/p/crates/fx".to_owned();
+
+    let FromPlugin::DebugBuild {
+        build: None, state, ..
+    } = prepare(Some(asked), "linux-x86_64")
+    else {
+        panic!("it should need no build");
+    };
+    let answers = RustDebug.handle(ToPlugin::DebugLaunch { request: 4, state });
+
+    let [FromPlugin::DebugSettings { settings, .. }] = answers.as_slice() else {
+        panic!("{answers:?}");
+    };
+    let settings: Value = serde_json::from_str(settings).unwrap();
+    assert_eq!(settings["program"], "/p/target/debug/deps/fx-1");
+    assert_eq!(settings["args"], json!(["--exact", "a::b"]));
+    assert_eq!(settings["env"], json!(["K=v"]));
+    assert_eq!(settings["cwd"], "/p/crates/fx");
+}

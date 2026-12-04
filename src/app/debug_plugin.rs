@@ -27,7 +27,8 @@ use crate::dap::Client;
 use crate::event::Event;
 use crate::launch::{ConfigId, DebugEntry, RunConfig, What};
 use crate::plugin_api::{
-    Capability, DebugConfig, DebugTarget, Requirement, RunStream, ToPlugin, Transport, system,
+    Capability, DebugConfig, DebugTarget, Refusal, Requirement, RunStream, ToPlugin, Transport,
+    system,
 };
 use crate::plugins::BuildCommand;
 use crate::plugins::debugger::Settings;
@@ -39,6 +40,16 @@ use crate::pty::{Feeder, Session};
 
 /// The plugin that debugs what the Debug key starts, and the run configuration it is told of.
 type Debugger = (Box<str>, Option<RunConfig>);
+
+/// A program that a plugin built and asked to debug (the `Debug` message), for the debugger of its
+/// language to run.
+pub(super) struct Asked {
+    /// The plugin that asked.
+    pub plugin: Box<str>,
+    pub request: u64,
+    /// What the debugger is told of the run.
+    pub config: DebugConfig,
+}
 
 /// How long the plugin has to answer one of the two calls.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -86,6 +97,9 @@ pub(super) struct Starting {
     described: Option<DebugConfig>,
     /// What `.trcode/launch.toml` says of how this file is debugged, if it says anything.
     entry: Option<DebugEntry>,
+    /// The plugin that asked for the session with the `Debug` message, and its request: it is told
+    /// whether the session started.
+    asker: Option<(Box<str>, u64)>,
     feeder: Option<Feeder>,
     /// Stops the build that runs, and kills what it started.
     control: Arc<Control>,
@@ -207,7 +221,10 @@ impl App {
     }
 
     /// The running plugin that is the debugger of files ending in `extension`, if one.
-    fn debugger_for_extension(&self, extension: &str) -> Result<Option<Box<str>>, String> {
+    pub(super) fn debugger_for_extension(
+        &self,
+        extension: &str,
+    ) -> Result<Option<Box<str>>, String> {
         let extension = extension.to_ascii_lowercase();
         let mut found: Vec<Box<str>> = self
             .plugins
@@ -253,25 +270,64 @@ impl App {
 
     /// The Debug key, for a file that a plugin is the debugger of.
     pub(super) fn start_plugin_session(&mut self, plugin: &str, config: Option<RunConfig>) {
-        let Some(installed) = self.plugins.manager.installed(plugin).cloned() else {
+        if let Err(why) = self.begin_plugin_session(plugin, config, None) {
+            self.state.notify_error(why);
+        }
+    }
+
+    /// Starts the session of `plugin` for a program another plugin built and asked to debug (the
+    /// `Debug` message): the plugin that asked is told when the session is going, or why it is not.
+    pub(super) fn start_asked_session(&mut self, plugin: &str, asked: Asked) {
+        let who = asked.plugin.clone();
+        let request = asked.request;
+        if let Err(why) = self.begin_plugin_session(plugin, None, Some(asked)) {
+            self.state.notify_error(why.as_str());
+            self.tell_asker(Some((&who, request)), Err(&why));
+        }
+    }
+
+    /// Tells the plugin that asked for a session whether it started.
+    fn tell_asker(&self, asker: Option<(&str, u64)>, outcome: Result<(), &str>) {
+        let Some((plugin, request)) = asker else {
             return;
         };
-        let Some(debugger) = installed.manifest.debugger.clone() else {
-            return;
+        let message = match outcome {
+            Ok(()) => ToPlugin::Done { request },
+            Err(detail) => ToPlugin::Refused {
+                request,
+                reason: Refusal::Failed {
+                    detail: detail.to_owned(),
+                },
+            },
         };
+        self.send_to_plugin(plugin, message);
+    }
+
+    /// The steps up to the first call; the error is what to tell the user.
+    fn begin_plugin_session(
+        &mut self,
+        plugin: &str,
+        config: Option<RunConfig>,
+        asked: Option<Asked>,
+    ) -> Result<(), String> {
+        let installed = self
+            .plugins
+            .manager
+            .installed(plugin)
+            .cloned()
+            .ok_or_else(|| format!("{plugin} is not installed"))?;
+        let debugger = installed
+            .manifest
+            .debugger
+            .clone()
+            .ok_or_else(|| format!("{plugin} is not a debugger"))?;
         if !self.folder_is_trusted() {
             self.plugin_needs_trust(plugin);
-            self.state
-                .notify("debugging runs code of the project: trust the folder, then start again");
-            return;
+            return Err(
+                "debugging runs code of the project: trust the folder, then start again".to_owned(),
+            );
         }
-        let mut adapter = match adapter_command(&installed) {
-            Ok(adapter) => adapter,
-            Err(why) => {
-                self.state.notify_error(format!("{plugin}: {why}"));
-                return;
-            }
-        };
+        let mut adapter = adapter_command(&installed).map_err(|why| format!("{plugin}: {why}"))?;
         let mut requirements = debugger.requires_on(system()).to_vec();
         // `TRCODE_DEBUG_ADAPTER` names the adapter of the debugger that ships with the editor, as it
         // did before that was a plugin (a program that is on the machine, not downloaded).
@@ -282,18 +338,19 @@ impl App {
         }
         let report = self.save_all_reporting();
         if !report.failed.is_empty() || !report.changed_on_disk.is_empty() {
-            self.state
-                .notify_error("not debugging: some files could not be saved");
-            return;
+            return Err("not debugging: some files could not be saved".to_owned());
         }
-        let Some(events) = self.background.sender() else {
-            self.state
-                .notify_error("debugging needs the event loop, which is not running");
-            return;
+        let events = self
+            .background
+            .sender()
+            .ok_or("debugging needs the event loop, which is not running")?;
+        let entry = match asked {
+            Some(_) => None,
+            None => self.debug_entry_of_active_file(),
         };
-        let entry = self.debug_entry_of_active_file();
-        let described = match (&config, &entry) {
-            (Some(config), entry) => {
+        let described = match (&config, &entry, &asked) {
+            (_, _, Some(asked)) => Some(asked.config.clone()),
+            (Some(config), entry, None) => {
                 // A cargo program takes its arguments, variables and folder from its `[[run]]` entry.
                 if let Some(entry) = entry.as_ref().filter(|entry| sets_a_run(entry)) {
                     self.state.notify_error(format!(
@@ -301,18 +358,10 @@ impl App {
                         entry.number
                     ));
                 }
-                self.describe_config(config)
-                    .map(Some)
-                    .map_err(|why| self.state.notify_error(why))
+                Some(self.describe_config(config)?)
             }
-            (None, Some(entry)) if sets_a_run(entry) => self
-                .describe_entry(entry)
-                .map(Some)
-                .map_err(|why| self.state.notify_error(why)),
-            (None, _) => Ok(None),
-        };
-        let Ok(described) = described else {
-            return;
+            (None, Some(entry), None) if sets_a_run(entry) => Some(self.describe_entry(entry)?),
+            (None, _, None) => None,
         };
         self.debug.requests += 1;
         let request = self.debug.requests;
@@ -327,6 +376,7 @@ impl App {
             config: None,
             described,
             entry,
+            asker: asked.map(|asked| (asked.plugin, asked.request)),
             feeder: None,
             control: Arc::new(Control::default()),
         });
@@ -336,6 +386,7 @@ impl App {
             let result = requires::check_all(&requirements);
             let _ = events.blocking_send(Event::DebuggerChecked { request, result });
         });
+        Ok(())
     }
 
     /// What the machine has was looked at: the plugin is asked what to build, or the session
@@ -533,6 +584,7 @@ impl App {
                 settings.dropped.join(", ")
             ));
         }
+        let asker = starting.asker;
         let mut settings = settings;
         if let Some(entry) = &starting.entry {
             self.merge_entry_settings(plugin, entry, &mut settings);
@@ -559,7 +611,15 @@ impl App {
         // The pane says which plugin debugs and with what, not only what the client calls itself.
         if self.debug_active() {
             self.state.debug_mut().debugger = shown;
-            self.debug.by_debugger = true;
+            // A session a plugin asked for (a test) is started again by that plugin, not here.
+            self.debug.by_debugger = asker.is_none();
+        }
+        let asker = asker
+            .as_ref()
+            .map(|(plugin, request)| (&**plugin, *request));
+        match self.debug_active() {
+            true => self.tell_asker(asker, Ok(())),
+            false => self.tell_asker(asker, Err("the debugger did not start (its tab says why)")),
         }
     }
 
@@ -627,6 +687,13 @@ impl App {
             feeder.text(b"\n[stopped]\n");
             feeder.finish(1);
         }
+        self.tell_asker(
+            starting
+                .asker
+                .as_ref()
+                .map(|(plugin, request)| (&**plugin, *request)),
+            Err("the debug session was stopped"),
+        );
         self.state.notify("the debug session was stopped");
         self.needs_redraw = true;
         true
@@ -679,6 +746,13 @@ impl App {
             feeder.text(format!("\n[{why}]\n").as_bytes());
             feeder.finish(1);
         }
+        self.tell_asker(
+            starting
+                .asker
+                .as_ref()
+                .map(|(plugin, request)| (&**plugin, *request)),
+            Err(why),
+        );
         self.state
             .notify_error(format!("{}: {why}", starting.plugin));
         self.needs_redraw = true;

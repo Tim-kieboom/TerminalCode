@@ -53,6 +53,23 @@ fn prepare(
             "no program to debug: the project's binaries and examples are not known (they are listed when the editor starts, and when Cargo.toml changes); choose one with the Run picker",
         );
     };
+    if let Some(program) = &config.program {
+        // A program that is built already (the Debug message of a plugin that ran a test).
+        let state = State {
+            program: program.clone(),
+            args: config.args.clone(),
+            cwd: match config.cwd.is_empty() {
+                true => root.to_owned(),
+                false => config.cwd.clone(),
+            },
+            env: config.env.clone(),
+        };
+        return FromPlugin::DebugBuild {
+            request,
+            build: None,
+            state: json!(state).to_string(),
+        };
+    }
     let Some(target) = &config.target else {
         return failed(
             request,

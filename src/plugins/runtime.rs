@@ -81,6 +81,8 @@ pub(crate) enum Notice {
         plugin: Box<str>,
         request: u64,
         program: String,
+        /// The extension of the source files it is made from, as the plugin said (empty: `rs`).
+        language: String,
         args: Vec<String>,
         env: Vec<String>,
         /// The folder the program runs in, whole.
@@ -944,10 +946,17 @@ impl Host {
             FromPlugin::Debug {
                 request,
                 program,
+                language,
                 args,
                 env,
                 cwd,
-            } => self.debug(&routes, plugin, grants, (request, program, args, env), &cwd),
+            } => self.debug(
+                &routes,
+                plugin,
+                grants,
+                (request, program, language, args, env),
+                &cwd,
+            ),
             FromPlugin::Run {
                 request,
                 program,
@@ -1067,7 +1076,7 @@ impl Host {
         routes: &Arc<Routes>,
         plugin: &str,
         grants: &HashSet<Capability>,
-        (request, program, args, env): (u64, String, Vec<String>, Vec<String>),
+        (request, program, language, args, env): (u64, String, String, Vec<String>, Vec<String>),
         cwd: &str,
     ) {
         let outcome = match grants.contains(&Capability::DebugStart) {
@@ -1081,6 +1090,7 @@ impl Host {
                 plugin: plugin.into(),
                 request,
                 program,
+                language,
                 args,
                 env,
                 cwd,
