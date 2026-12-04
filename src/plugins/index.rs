@@ -168,10 +168,24 @@ fn newest(entries: Vec<&Entry>) -> Option<&Entry> {
     )
 }
 
+/// The plugins of one language that the plugin manager installs together: a row with the
+/// members under it. The index is all there is of it: the editor does not remember a bundle
+/// that was installed, so a member that is added later is offered, not installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Bundle {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// Ids of plugins of the index, each once, in the order the index lists them.
+    pub members: Vec<String>,
+}
+
 /// The official plugins.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Index {
     pub entries: Vec<Entry>,
+    /// Only the official index has bundles.
+    pub bundles: Vec<Bundle>,
 }
 
 impl Index {
@@ -214,6 +228,18 @@ impl Index {
         struct Body {
             #[serde(default)]
             plugins: Vec<Entry>,
+            /// Read one by one below: a bundle that does not read is left out, never an
+            /// error, so a mistake in one cannot take the plugins with it.
+            #[serde(default)]
+            bundles: serde_json::Value,
+        }
+        #[derive(Deserialize)]
+        struct RawBundle {
+            id: String,
+            name: String,
+            #[serde(default)]
+            description: String,
+            members: Vec<String>,
         }
         let head: Head =
             serde_json::from_str(text).map_err(|error| IndexError::Invalid(error.to_string()))?;
@@ -229,7 +255,31 @@ impl Index {
         for entry in &mut entries {
             entry.source = None;
         }
-        Ok(Self { entries })
+        let listed = |id: &str| entries.iter().any(|entry| entry.id == id);
+        let bundles = body
+            .bundles
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|raw| serde_json::from_value::<RawBundle>(raw.clone()).ok())
+            .filter(|raw| !raw.id.is_empty() && !listed(&raw.id))
+            .filter_map(|raw| {
+                let mut members: Vec<String> = Vec::new();
+                for member in raw.members {
+                    if listed(&member) && !members.contains(&member) {
+                        members.push(member);
+                    }
+                }
+                // One plugin is a plain row, not a bundle.
+                (members.len() >= 2).then_some(Bundle {
+                    id: raw.id,
+                    name: raw.name,
+                    description: raw.description,
+                    members,
+                })
+            })
+            .collect();
+        Ok(Self { entries, bundles })
     }
 
     /// The same index, its entries marked as coming from the index at `url`.
@@ -258,7 +308,8 @@ impl Index {
                 }
             }
         }
-        (Self { entries }, left_out)
+        let bundles = official.bundles.clone();
+        (Self { entries, bundles }, left_out)
     }
 
     /// The last index that was fetched; empty when there is none (or it does not

@@ -41,6 +41,22 @@ fn unknown_fields_in_an_entry_are_ignored() {
 }
 
 #[test]
+fn a_key_of_the_index_this_editor_does_not_know_is_ignored() {
+    // The language bundles of a later editor are a `bundles` key of format 1: an editor without
+    // them must go on reading the plugins (the plugin manager would break for everyone who has
+    // not updated).
+    let text =
+        r#"{"format":1,"bundles":[{"id":"go","name":"Go","members":["a","b"]}],"plugins":[]}"#;
+    assert_eq!(Index::parse(text).unwrap().entries.len(), 0);
+    let with_a_plugin = index_json(1, &[entry_json("")]).replacen(
+        r#""plugins""#,
+        r#""bundles":[{"id":"go","members":["git"]}],"plugins""#,
+        1,
+    );
+    assert_eq!(Index::parse(&with_a_plugin).unwrap().entries.len(), 1);
+}
+
+#[test]
 fn a_newer_format_says_to_update_even_when_its_shape_is_different() {
     let error = Index::parse(r#"{"format":2,"plugins":"not a list"}"#).unwrap_err();
     assert_eq!(error, IndexError::NewerFormat(2));
@@ -274,4 +290,91 @@ fn a_source_may_list_several_versions_of_its_own_plugin() {
     let (merged, left_out) = Index::merged(&Index::default(), &[(url.to_owned(), source)]);
     assert!(left_out.is_empty());
     assert_eq!(merged.entries.len(), 2);
+}
+
+// --- language bundles ---
+
+fn plugin_json(id: &str) -> String {
+    entry_json("").replace(r#""id":"git""#, &format!(r#""id":"{id}""#))
+}
+
+fn with_bundles(bundles: &str, ids: &[&str]) -> String {
+    let plugins: Vec<String> = ids.iter().map(|id| plugin_json(id)).collect();
+    format!(
+        r#"{{"format":1,"bundles":{bundles},"plugins":[{}]}}"#,
+        plugins.join(",")
+    )
+}
+
+#[test]
+fn a_bundle_is_read_with_its_members_in_order() {
+    let text = with_bundles(
+        r#"[{"id":"go","name":"Go bundle","description":"d","members":["b","a"]}]"#,
+        &["a", "b"],
+    );
+
+    let index = Index::parse(&text).unwrap();
+
+    assert_eq!(index.bundles.len(), 1);
+    assert_eq!(index.bundles[0].name, "Go bundle");
+    assert_eq!(index.bundles[0].description, "d");
+    assert_eq!(index.bundles[0].members, ["b", "a"]);
+}
+
+#[test]
+fn a_member_that_is_not_listed_or_is_listed_twice_is_left_out_and_one_left_is_no_bundle() {
+    let text = with_bundles(
+        r#"[{"id":"x","name":"X","members":["a","a","nothing"]},{"id":"y","name":"Y","members":["a","b","nothing"]}]"#,
+        &["a", "b"],
+    );
+
+    let index = Index::parse(&text).unwrap();
+
+    assert_eq!(index.bundles.len(), 1);
+    assert_eq!(index.bundles[0].id, "y");
+    assert_eq!(index.bundles[0].members, ["a", "b"]);
+}
+
+#[test]
+fn a_bundle_cannot_have_the_id_of_a_plugin_and_one_that_does_not_read_is_skipped() {
+    let text = with_bundles(
+        r#"[{"id":"a","name":"A","members":["a","b"]},{"id":5},"nonsense",{"id":"ok","name":"Ok","members":["a","b"]}]"#,
+        &["a", "b"],
+    );
+
+    let index = Index::parse(&text).unwrap();
+
+    let ids: Vec<&str> = index.bundles.iter().map(|b| b.id.as_str()).collect();
+    assert_eq!(ids, ["ok"]);
+    assert_eq!(index.entries.len(), 2);
+}
+
+#[test]
+fn bundles_that_are_not_a_list_do_not_spoil_the_plugins() {
+    let text = with_bundles(r#"{"go":1}"#, &["a", "b"]);
+
+    let index = Index::parse(&text).unwrap();
+
+    assert!(index.bundles.is_empty());
+    assert_eq!(index.entries.len(), 2);
+}
+
+#[test]
+fn only_the_official_index_has_bundles() {
+    let official = Index::parse(&with_bundles(
+        r#"[{"id":"go","name":"Go","members":["a","b"]}]"#,
+        &["a", "b"],
+    ))
+    .unwrap();
+    let source = Index::parse(&with_bundles(
+        r#"[{"id":"mine","name":"Mine","members":["c","d"]}]"#,
+        &["c", "d"],
+    ))
+    .unwrap();
+
+    let (merged, _) = Index::merged(&official, &[("https://x/index.json".to_owned(), source)]);
+
+    let ids: Vec<&str> = merged.bundles.iter().map(|b| b.id.as_str()).collect();
+    assert_eq!(ids, ["go"]);
+    assert_eq!(merged.entries.len(), 4);
 }

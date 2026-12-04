@@ -463,6 +463,7 @@ fn a_stop_during_the_download_installs_nothing_and_goes_back_to_the_list() {
         id: "echo".into(),
         update: false,
         result: Err("stopped".to_owned()),
+        tampered: false,
     }));
 
     assert!(
@@ -1216,4 +1217,500 @@ fn a_plugin_that_is_not_installed_cannot_get_a_key() {
     rig.type_text("k");
     assert!(!rig.capturing());
     assert!(rig.notification().unwrap().contains("not installed"));
+}
+
+// --- language bundles ---
+
+/// An official index with a Go bundle of two plugins (one of them needs a newer plugin API than
+/// this editor has), a plugin of no bundle, and a plugin that is in no bundle but named like one.
+fn bundle_index() -> String {
+    let entry = |id: &str, name: &str, description: &str, abi: &str, tags: &str| {
+        format!(
+            r#"{{"id":"{id}","name":"{name}","description":"{description}","version":"1.0.0","manifest":"http://127.0.0.1:9/m","module":"http://127.0.0.1:9/w","sha256":"{}","abi":"{abi}","tags":[{tags}]}}"#,
+            "0".repeat(64)
+        )
+    };
+    let plugins = [
+        entry(
+            "go-syntax",
+            "Go Syntax",
+            "Colors Go",
+            "1.12",
+            r#""syntax","go""#,
+        ),
+        entry(
+            "go-debug",
+            "Go Debug",
+            "Debugs Go",
+            "1.99",
+            r#""debugger","go""#,
+        ),
+        entry(
+            "zig-syntax",
+            "Zig Syntax",
+            "Colors Zig",
+            "1.12",
+            r#""syntax","zig""#,
+        ),
+    ];
+    let text = format!(
+        r#"{{"format":1,"bundles":[{{"id":"go","name":"Go bundle","description":"Everything for Go","members":["go-syntax","go-debug"]}}],"plugins":[{}]}}"#,
+        plugins.join(",")
+    );
+    serve(HashMap::from([(
+        "/index.json",
+        Reply::Body(text.into_bytes()),
+    )])) + "/index.json"
+}
+
+#[test]
+fn a_bundle_is_one_closed_row_that_counts_its_members_and_its_plugins_are_not_listed_loose() {
+    let mut rig = rig(bundle_index(), SavedState::default(), nothing);
+
+    rig.open_manager();
+    rig.wait_for_text("Go bundle");
+
+    let screen = rig.screen();
+    assert!(screen.contains("▸ Go bundle"), "{screen}");
+    assert!(
+        screen.contains("0 of 2 installed, 1 not available here"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("#go"),
+        "the bundle is found by the language: {screen}"
+    );
+    // The plugins of a bundle are under it; one of no bundle is listed as it was.
+    assert!(!screen.contains("Go Syntax"), "{screen}");
+    assert!(!screen.contains("Go Debug"), "{screen}");
+    assert!(screen.contains("Zig Syntax"), "{screen}");
+}
+
+#[test]
+fn enter_on_a_bundle_opens_it_with_its_members_indented_and_enter_again_closes_it() {
+    let mut rig = rig(bundle_index(), SavedState::default(), nothing);
+    rig.open_manager();
+    rig.wait_for_text("Go bundle");
+
+    rig.press(KeyCode::Enter);
+    let open = rig.screen();
+    assert!(open.contains("▾ Go bundle"), "{open}");
+    assert!(
+        open.contains("Go Syntax") && open.contains("Go Debug"),
+        "{open}"
+    );
+    // The member the editor cannot run is counted and says why.
+    assert!(
+        open.contains("needs plugin API 1.99") || open.contains("API"),
+        "{open}"
+    );
+    let column = |screen: &str, text: &str| {
+        let line = screen.lines().find(|line| line.contains(text)).unwrap();
+        line.split(text).next().unwrap().chars().count()
+    };
+    assert!(
+        column(&open, "Go Syntax") > column(&open, "Go bundle"),
+        "members are indented: {open}"
+    );
+    assert!(rig.popup_is(|popup| matches!(popup, Popup::PluginList(_))));
+
+    rig.press(KeyCode::Enter);
+    let closed = rig.screen();
+    assert!(closed.contains("▸ Go bundle"), "{closed}");
+    assert!(!closed.contains("Go Syntax"), "{closed}");
+}
+
+#[test]
+fn a_search_lists_the_plugins_of_a_bundle_again_and_enter_on_the_bundle_it_found_opens_it() {
+    let mut rig = rig(bundle_index(), SavedState::default(), nothing);
+    rig.open_manager();
+    rig.wait_for_text("Go bundle");
+
+    rig.type_text("/go");
+    let found = rig.screen();
+    assert!(
+        found.contains("Go Syntax") && found.contains("Go Debug"),
+        "{found}"
+    );
+    assert!(found.contains("Go bundle"), "{found}");
+    assert!(!found.contains("Zig Syntax"), "{found}");
+
+    // Enter keeps the search and gives the list the keyboard; Enter on the bundle clears the
+    // search and opens it in the whole list.
+    rig.press(KeyCode::Enter);
+    rig.press(KeyCode::Enter);
+    let opened = rig.screen();
+    assert!(opened.contains("▾ Go bundle"), "{opened}");
+    assert!(
+        opened.contains("Zig Syntax"),
+        "the search is gone: {opened}"
+    );
+}
+
+#[test]
+fn what_cannot_be_done_with_a_bundle_is_said_and_nothing_is_installed() {
+    let mut rig = rig(bundle_index(), SavedState::default(), nothing);
+    rig.open_manager();
+    rig.wait_for_text("Go bundle");
+
+    rig.type_text("i");
+
+    assert!(
+        rig.notification()
+            .is_some_and(|text| text.contains("bundle"))
+    );
+    assert!(!rig.asking());
+    assert!(!rig.config.path().join("plugins").exists());
+}
+
+#[test]
+fn a_bundle_that_was_opened_stays_open_when_the_list_is_made_again() {
+    let mut rig = rig(bundle_index(), SavedState::default(), nothing);
+    rig.open_manager();
+    rig.wait_for_text("Go bundle");
+    rig.press(KeyCode::Enter);
+
+    rig.type_text("r");
+    rig.pump();
+
+    assert!(rig.screen().contains("▾ Go bundle"));
+}
+
+// --- installing a bundle ---
+
+#[derive(Clone, Copy, PartialEq)]
+enum Flaw {
+    None,
+    /// The index promises another hash than the module has.
+    WrongHash,
+    /// The server has no module (a download that fails).
+    NoModule,
+    /// It needs a newer plugin API than this editor has.
+    TooNew,
+}
+
+fn title(id: &str) -> String {
+    let mut name = id.to_owned();
+    name[..1].make_ascii_uppercase();
+    name
+}
+
+/// An official index with a bundle `lang` of these plugins, in this order, that can be downloaded.
+fn bundle_server(members: &[(&'static str, Flaw)]) -> String {
+    let module = module();
+    let mut routes: HashMap<&'static str, Reply> = HashMap::new();
+    let mut entries = Vec::new();
+    let address = {
+        // The routes are made once the address is known, which the entries name: a first server
+        // for the files, whose address goes into the index.
+        let mut files: HashMap<&'static str, Reply> = HashMap::new();
+        for (id, flaw) in members {
+            let manifest: &'static str = Box::leak(format!("/{id}/manifest.toml").into_boxed_str());
+            let wasm: &'static str = Box::leak(format!("/{id}/plugin.wasm").into_boxed_str());
+            let text = format!(
+                "id = \"{id}\"\nname = \"{}\"\nversion = \"1.0.0\"\nabi = \"1.2\"\nwasm = \"plugin.wasm\"\nview = false\n",
+                title(id)
+            );
+            files.insert(manifest, Reply::Body(text.into_bytes()));
+            if *flaw != Flaw::NoModule {
+                files.insert(wasm, Reply::Body(module.clone()));
+            }
+        }
+        serve(files)
+    };
+    for (id, flaw) in members {
+        let promised = match flaw {
+            Flaw::WrongHash => hash(b"another module"),
+            _ => hash(&module),
+        };
+        let abi = match flaw {
+            Flaw::TooNew => "1.99",
+            _ => "1.2",
+        };
+        entries.push(format!(
+            r#"{{"id":"{id}","name":"{}","description":"{id} does things","version":"1.0.0","manifest":"{address}/{id}/manifest.toml","module":"{address}/{id}/plugin.wasm","sha256":"{promised}","abi":"{abi}","tags":["go"]}}"#,
+            title(id)
+        ));
+    }
+    let ids: Vec<String> = members.iter().map(|(id, _)| format!("\"{id}\"")).collect();
+    let text = format!(
+        r#"{{"format":1,"bundles":[{{"id":"lang","name":"Lang bundle","description":"All of Lang","members":[{}]}}],"plugins":[{}]}}"#,
+        ids.join(","),
+        entries.join(",")
+    );
+    routes.insert("/index.json", Reply::Body(text.into_bytes()));
+    serve(routes) + "/index.json"
+}
+
+/// Puts the plugin `id` of the index at `index_url` in the plugins folder as the manager would.
+fn member_installed(index_url: String, id: &'static str) -> impl FnOnce(&std::path::Path) {
+    move |config| {
+        let policy = Policy::local(&["127.0.0.1"]);
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let index = install::fetch_index(&index_url, policy, None, &cancel).unwrap();
+        let dir = config.join("plugins");
+        fs::create_dir_all(&dir).unwrap();
+        let entry = index.entries.iter().find(|entry| entry.id == id).unwrap();
+        install::install(entry, &dir, Host::THIS, policy, &cancel, |_| {}).unwrap();
+    }
+}
+
+impl Rig {
+    fn member_folder(&self, id: &str) -> std::path::PathBuf {
+        self.config.path().join("plugins").join(id)
+    }
+
+    /// Opens the manager and chooses the bundle (the first row), with its button showing.
+    fn at_the_bundle(&mut self) {
+        self.open_manager();
+        self.wait_for_text("Lang bundle");
+    }
+
+    fn says(&self, what: &str) -> bool {
+        self.notification().is_some_and(|text| text.contains(what))
+    }
+}
+
+#[test]
+fn a_installs_the_members_one_after_the_other_and_asks_about_each_as_it_comes() {
+    let mut rig = rig(
+        bundle_server(&[
+            ("alpha", Flaw::None),
+            ("beta", Flaw::None),
+            ("gamma", Flaw::TooNew),
+        ]),
+        SavedState::default(),
+        nothing,
+    );
+    rig.at_the_bundle();
+    assert!(rig.screen().contains("[a] install all"));
+
+    rig.type_text("a");
+    rig.wait_until("the question about the first", |rig| rig.asking());
+    let first = rig.screen();
+    assert!(first.contains("Alpha"), "{first}");
+    assert!(rig.member_folder("alpha").join("plugin.wasm").is_file());
+    assert!(
+        !rig.member_folder("beta").exists(),
+        "the next one is not downloaded before the answer"
+    );
+
+    rig.press(KeyCode::Char('y'));
+    rig.wait_until("the question about the second", |rig| {
+        rig.asking() && rig.screen().contains("Beta")
+    });
+    rig.press(KeyCode::Char('y'));
+
+    rig.wait_until("the line at the end", |rig| {
+        rig.says("Lang bundle: installed")
+    });
+    let said = rig.notification().unwrap();
+    assert!(said.contains("alpha, beta"), "{said}");
+    assert!(said.contains("not available here: Gamma"), "{said}");
+    assert!(!rig.member_folder("gamma").exists());
+    assert!(
+        rig.remembered()
+            .plugin("alpha")
+            .is_some_and(|record| record.enabled)
+    );
+    assert!(
+        rig.remembered()
+            .plugin("beta")
+            .is_some_and(|record| record.enabled)
+    );
+    assert!(rig.popup_is(|popup| matches!(popup, Popup::PluginList(_))));
+    assert!(
+        rig.screen()
+            .contains("2 of 3 installed, 1 not available here")
+    );
+}
+
+#[test]
+fn saying_no_to_one_member_leaves_that_one_off_and_the_others_are_still_installed() {
+    let mut rig = rig(
+        bundle_server(&[("alpha", Flaw::None), ("beta", Flaw::None)]),
+        SavedState::default(),
+        nothing,
+    );
+    rig.at_the_bundle();
+
+    rig.type_text("a");
+    rig.wait_until("the first question", |rig| rig.asking());
+    rig.press(KeyCode::Char('n'));
+    rig.wait_until("the second question", |rig| {
+        rig.asking() && rig.screen().contains("Beta")
+    });
+    rig.press(KeyCode::Char('y'));
+
+    rig.wait_until("the line at the end", |rig| rig.says("Lang bundle:"));
+    let said = rig.notification().unwrap();
+    assert!(said.contains("installed alpha, beta"), "{said}");
+    assert!(said.contains("left off: alpha"), "{said}");
+    assert!(
+        rig.remembered()
+            .plugin("beta")
+            .is_some_and(|record| record.enabled)
+    );
+    assert!(
+        !rig.remembered()
+            .plugin("alpha")
+            .is_some_and(|record| record.enabled)
+    );
+}
+
+#[test]
+fn a_download_that_fails_is_told_at_the_end_and_the_rest_goes_on() {
+    let mut rig = rig(
+        bundle_server(&[("alpha", Flaw::NoModule), ("beta", Flaw::None)]),
+        SavedState::default(),
+        nothing,
+    );
+    rig.at_the_bundle();
+
+    rig.type_text("a");
+    rig.wait_until("the question about the one that came", |rig| {
+        rig.asking() && rig.screen().contains("Beta")
+    });
+    rig.press(KeyCode::Char('y'));
+
+    rig.wait_until("the line at the end", |rig| rig.says("Lang bundle:"));
+    let said = rig.notification().unwrap();
+    assert!(said.contains("installed beta"), "{said}");
+    assert!(said.contains("failed: alpha"), "{said}");
+    assert!(!rig.member_folder("alpha").exists());
+}
+
+#[test]
+fn a_hash_that_does_not_match_stops_the_whole_run() {
+    let mut rig = rig(
+        bundle_server(&[
+            ("alpha", Flaw::None),
+            ("beta", Flaw::WrongHash),
+            ("delta", Flaw::None),
+        ]),
+        SavedState::default(),
+        nothing,
+    );
+    rig.at_the_bundle();
+
+    rig.type_text("a");
+    rig.wait_until("the question about the first", |rig| rig.asking());
+    rig.press(KeyCode::Char('y'));
+
+    rig.wait_until("the stop", |rig| rig.says("stopped at beta"));
+    assert!(
+        rig.member_folder("alpha").is_dir(),
+        "what came before stays"
+    );
+    assert!(!rig.member_folder("beta").exists());
+    assert!(
+        !rig.member_folder("delta").exists(),
+        "the rest is not tried"
+    );
+    assert!(!rig.asking());
+}
+
+#[test]
+fn a_member_that_is_installed_and_off_is_turned_on() {
+    let index = bundle_server(&[("alpha", Flaw::None), ("beta", Flaw::None)]);
+    let mut rig = rig(
+        index.clone(),
+        SavedState::default(),
+        member_installed(index, "alpha"),
+    );
+    rig.at_the_bundle();
+    assert!(rig.screen().contains("1 of 2 installed, 1 off"));
+
+    rig.type_text("a");
+    // Alpha is turned on first (asked what it may do, as the first time), then beta comes.
+    rig.wait_until("the question about alpha", |rig| {
+        rig.asking() && rig.screen().contains("Alpha")
+    });
+    rig.press(KeyCode::Char('y'));
+    rig.wait_until("the question about beta", |rig| {
+        rig.asking() && rig.screen().contains("Beta")
+    });
+    rig.press(KeyCode::Char('y'));
+
+    rig.wait_until("the line at the end", |rig| rig.says("Lang bundle:"));
+    let said = rig.notification().unwrap();
+    assert!(said.contains("installed beta"), "{said}");
+    assert!(said.contains("turned on alpha"), "{said}");
+    assert!(
+        rig.remembered()
+            .plugin("alpha")
+            .is_some_and(|record| record.enabled)
+    );
+}
+
+#[test]
+fn a_bundle_with_nothing_left_to_install_says_so_and_has_no_button() {
+    let index = bundle_server(&[("alpha", Flaw::None), ("beta", Flaw::TooNew)]);
+    let mut rig = rig(
+        index.clone(),
+        saved(record(true, None)),
+        member_installed(index, "alpha"),
+    );
+    rig.at_the_bundle();
+    // Alpha is installed but nobody allowed it: it is off, so the button is there.
+    assert!(rig.screen().contains("[a] install all"));
+    rig.type_text("a");
+    rig.wait_until("the question", |rig| rig.asking());
+    rig.press(KeyCode::Char('y'));
+    rig.wait_until("the line at the end", |rig| rig.says("Lang bundle:"));
+
+    let screen = rig.screen();
+    assert!(!screen.contains("[a] install all"), "{screen}");
+    rig.type_text("a");
+    assert!(rig.says("everything that can be installed here is installed and on"));
+}
+
+#[test]
+fn a_click_on_the_button_does_what_a_does() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let mut rig = rig(
+        bundle_server(&[("alpha", Flaw::None), ("beta", Flaw::None)]),
+        SavedState::default(),
+        nothing,
+    );
+    rig.at_the_bundle();
+    let screen = rig.screen();
+    let (row, line) = screen
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("[a] install all"))
+        .unwrap();
+    let column = line
+        .split("[a] install all")
+        .next()
+        .unwrap()
+        .chars()
+        .count()
+        + 3;
+
+    rig.app.handle_input(InputEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: column as u16,
+        row: row as u16,
+        modifiers: KeyModifiers::NONE,
+    }));
+
+    rig.wait_until("the question about the first", |rig| rig.asking());
+    assert!(rig.member_folder("alpha").join("plugin.wasm").is_file());
+}
+
+#[test]
+fn a_on_a_plugin_that_is_no_bundle_says_what_a_is_for() {
+    let mut rig = rig(
+        server("1.0.0", "", None, ""),
+        SavedState::default(),
+        nothing,
+    );
+    rig.open_manager();
+    rig.wait_for_text("Echo 1.0.0");
+
+    rig.type_text("a");
+
+    assert!(rig.says("a installs all the plugins of a bundle"));
+    assert!(!rig.folder().exists());
 }

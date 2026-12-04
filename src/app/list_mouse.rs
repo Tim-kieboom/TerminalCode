@@ -91,9 +91,13 @@ impl App {
         };
         let (column, row) = (event.column, event.row);
         let busy = list.is_busy();
+        let mut install_all = false;
         match event.kind {
             MouseEventKind::Down(MouseButton::Left) => match list.row_at(screen, column, row) {
-                Some(index) => list.select_row(index),
+                Some(index) => {
+                    install_all = list.install_all_button_at(screen, column, row);
+                    list.select_row(index);
+                }
                 None if !list.contains(screen, column, row) && !busy => {
                     self.state.close_plugin_list();
                 }
@@ -107,6 +111,9 @@ impl App {
             MouseEventKind::ScrollUp => list.step(false),
             MouseEventKind::ScrollDown => list.step(true),
             _ => {}
+        }
+        if install_all {
+            self.install_chosen_bundle();
         }
         self.needs_redraw = true;
         true

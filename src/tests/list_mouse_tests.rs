@@ -8,10 +8,11 @@ use crossterm::event::{
 use super::support::screen;
 use crate::app::App;
 use crate::app::state::{AppState, Popup};
-use crate::components::popups::plugin_list::{Mark, PluginList, Row};
+use crate::components::popups::plugin_list::{Group, Mark, PluginList, Row};
 
 fn row(id: &str) -> Row {
     Row {
+        group: Group::Plain,
         id: id.into(),
         name: format!("Plugin {id}"),
         version: "1.0.0".to_owned(),
