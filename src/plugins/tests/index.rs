@@ -41,6 +41,22 @@ fn unknown_fields_in_an_entry_are_ignored() {
 }
 
 #[test]
+fn a_key_of_the_index_this_editor_does_not_know_is_ignored() {
+    // The language bundles of a later editor are a `bundles` key of format 1: an editor without
+    // them must go on reading the plugins (the plugin manager would break for everyone who has
+    // not updated).
+    let text =
+        r#"{"format":1,"bundles":[{"id":"go","name":"Go","members":["a","b"]}],"plugins":[]}"#;
+    assert_eq!(Index::parse(text).unwrap().entries.len(), 0);
+    let with_a_plugin = index_json(1, &[entry_json("")]).replacen(
+        r#""plugins""#,
+        r#""bundles":[{"id":"go","members":["git"]}],"plugins""#,
+        1,
+    );
+    assert_eq!(Index::parse(&with_a_plugin).unwrap().entries.len(), 1);
+}
+
+#[test]
 fn a_newer_format_says_to_update_even_when_its_shape_is_different() {
     let error = Index::parse(r#"{"format":2,"plugins":"not a list"}"#).unwrap_err();
     assert_eq!(error, IndexError::NewerFormat(2));
