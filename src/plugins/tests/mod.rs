@@ -9,6 +9,7 @@ pub mod instance;
 pub mod manifest;
 pub mod menu;
 pub mod popup;
+pub mod real_bundles;
 pub mod real_go_debug;
 pub mod real_python_debug;
 pub mod requires;
