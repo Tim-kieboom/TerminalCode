@@ -553,3 +553,8 @@ Group 3, moved to the post-0.1.0 backlog: auto-scroll while dragging (needs a re
 - [x] Version 0.25.0 (after 0.24.1: plugin API 1.17, the test pane's "debug this test" goes through the debugger plugin)
 - [x] The `Debug` message of plugin API 1.11 goes through the debugger plugin of its language (`language` in the message, a built `program` in `DebugConfig`); the editor starts no adapter itself any more; the Rust plugin launches a built program with no build (`docs/design.md`, "Debuggers from plugins", step 4c)
 - [x] The Go debugger (`trcode-plugin-go-debug`) tried with the real delve: a program with breakpoints, a build error, test mode, and `[[debug]]` arguments and variables (the ignored `real_go_debug` tests)
+
+## Release 0.26.0
+- [x] Version 0.26.0 (after 0.25.0: language bundles in the plugin manager)
+- [x] Language bundles (`docs/design.md`, "Language bundles in the plugin manager"; decided after a grill): the official index has `bundles` (a language's plugins, installed together); the manager shows a bundle as one row with "2 of 3 installed, 1 off" and its members under it (Enter opens and closes it, a search lists the plugins loose again); `a` or the `[a] install all` button downloads the members one after the other, asks about each, turns on those that are off, tells a failed download at the end and stops at a hash that does not match; older editors ignore the key; bundles for Go, Python and Rust are in `trcode-plugins`, which also checks that a language with two or more plugins has one
+- [x] The ignored test `plugins::tests::real_bundles` installs the Go bundle of the published index for real into a folder of its own

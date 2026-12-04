@@ -17,7 +17,7 @@ A lightweight, keyboard-driven IDE for the terminal, built with Rust and [Ratatu
 
 ## Status
 
-**This is version 0.25.0.** The command is `trcode` (it was `terminal_code` before 0.2.1). Release builds for Linux (x86_64, and 64-bit ARM for a Raspberry Pi) and Windows (and macOS, best effort) are on the
+**This is version 0.26.0.** The command is `trcode` (it was `terminal_code` before 0.2.1). Release builds for Linux (x86_64, and 64-bit ARM for a Raspberry Pi) and Windows (and macOS, best effort) are on the
 [releases page](https://github.com/Tim-kieboom/TerminalCode/releases) with their checksums, or you can build from
 source (see below). What is planned next is tracked in [docs/todo.md](docs/todo.md); the design is in
 [docs/design.md](docs/design.md).
@@ -83,10 +83,10 @@ with the Rust toolchain to work on the code.
 
 Every release has a build for 64-bit ARM (`aarch64-unknown-linux-gnu`: a Raspberry Pi 3 or newer with the 64-bit Raspberry Pi OS)
 and one for x86_64, and an `install.sh` that installs the one for your machine. Run the `install.sh` of the release you want
-(the script knows its own version, so what runs is what that release ships). For 0.25.0:
+(the script knows its own version, so what runs is what that release ships). For 0.26.0:
 
 ```bash
-curl -fsSL https://github.com/Tim-kieboom/TerminalCode/releases/download/v0.25.0/install.sh | sh
+curl -fsSL https://github.com/Tim-kieboom/TerminalCode/releases/download/v0.26.0/install.sh | sh
 ```
 
 For another version, put its tag in the address (`vX.Y.Z`; every release's page lists its `install.sh`).
