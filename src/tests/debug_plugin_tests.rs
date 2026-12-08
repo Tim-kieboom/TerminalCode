@@ -688,6 +688,204 @@ fn a_build_that_cannot_be_started_ends_the_session_saying_so() {
     });
 }
 
+/// A project with a binary of cargo (`app`, in `main.rs`) and a command of its own in
+/// `.trcode/launch.toml`, which the user chose to run with the Run key; the Rust debugger is on and
+/// `main.rs` is what is open.
+fn rust_project_that_runs_a_command() -> Rig {
+    let manifest = claiming("rs");
+    let mut rig = rig_with_cargo(
+        &[Plugin {
+            id: "rusty",
+            manifest: &manifest,
+            module: debugger(NOTHING, SETTINGS),
+        }],
+        true,
+        scripted(|_| {}),
+        |root| {
+            fs::create_dir_all(root.join(".trcode")).unwrap();
+            fs::write(
+                root.join(".trcode/launch.toml"),
+                "[[run]]\nname = \"run it\"\ncommand = \"cargo\"\nargs = [\"run\"]\n",
+            )
+            .unwrap();
+            cargo_with_a_binary(root)
+        },
+    );
+    rig.app.load_run_list_for_test();
+    rig.wait_for("the run list", |rig| rig.app.run_list_len() == Some(2));
+    rig.app.set_active_run_for_test("command:run it");
+    let path = rig.root.join("main.rs");
+    fs::write(&path, "fn main() {}\n").unwrap();
+    rig.app
+        .state_mut()
+        .workspace_mut()
+        .open_path(&path)
+        .unwrap();
+    rig
+}
+
+#[test]
+fn a_command_chosen_with_the_run_key_does_not_leave_the_rust_debugger_with_no_program() {
+    // The Run key starts a command of the project's own (`cargo run -p tester`, say). That is no
+    // program the debugger can start, but the file in front is Rust and the project has a binary:
+    // that is what Debug is for.
+    let rig = rust_project_that_runs_a_command();
+
+    assert_eq!(
+        rig.app.debugger_for_start_for_test(),
+        Ok(Some(("rusty".into(), true)))
+    );
+}
+
+/// A workspace whose packages are `(name, kind of its target, folder)`, with the Rust debugger on,
+/// a command of the project's own chosen with the Run key, and `open` (from the root) in front.
+/// The programs of the project are worked out as the editor does.
+fn workspace_that_runs_a_command(
+    targets: &'static [(&'static str, &'static str, &'static str, &'static str)],
+    open: &str,
+) -> Rig {
+    let manifest = claiming("rs");
+    let mut rig = rig_with_cargo(
+        &[Plugin {
+            id: "rusty",
+            manifest: &manifest,
+            module: debugger(NOTHING, SETTINGS),
+        }],
+        true,
+        scripted(|_| {}),
+        move |root| {
+            fs::create_dir_all(root.join(".trcode")).unwrap();
+            fs::write(
+                root.join(".trcode/launch.toml"),
+                "[[run]]\nname = \"run it\"\ncommand = \"cargo\"\nargs = [\"run\"]\n",
+            )
+            .unwrap();
+            // (package, kind, name of the target, folder of the package): the targets of one package
+            // are the entries of it.
+            let mut packages: Vec<serde_json::Value> = Vec::new();
+            for (package, kind, name, folder) in targets {
+                // As cargo says it: an example is `example` made as a `bin`.
+                let crate_type = if *kind == "lib" { "lib" } else { "bin" };
+                let source = match *kind {
+                    "example" => root
+                        .join(folder)
+                        .join("examples")
+                        .join(format!("{name}.rs")),
+                    _ => root.join(folder).join("src").join(format!("{name}.rs")),
+                };
+                let target = json!({
+                    "name": name, "kind": [kind], "crate_types": [crate_type], "src_path": source,
+                });
+                match packages.iter_mut().find(|found| found["name"] == *package) {
+                    Some(found) => found["targets"].as_array_mut().unwrap().push(target),
+                    None => packages.push(json!({
+                        "name": package,
+                        "manifest_path": root.join(folder).join("Cargo.toml"),
+                        "targets": [target],
+                    })),
+                }
+            }
+            let metadata = json!({ "packages": packages, "target_directory": "/built/target" });
+            fs::write(root.join("metadata.json"), metadata.to_string()).unwrap();
+            let script = root.join("cargo.sh");
+            fs::write(
+                &script,
+                "#!/bin/sh\ncat \"$(dirname \"$0\")/metadata.json\"\n",
+            )
+            .unwrap();
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            script.display().to_string()
+        },
+    );
+    rig.app.load_run_list_for_test();
+    let wanted = targets
+        .iter()
+        .filter(|(_, kind, ..)| *kind != "lib")
+        .count()
+        + 1;
+    rig.wait_for("the run list", |rig| rig.app.run_list_len() == Some(wanted));
+    rig.app.set_active_run_for_test("command:run it");
+    let path = rig.root.join(open);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "x\n").unwrap();
+    rig.app
+        .state_mut()
+        .workspace_mut()
+        .open_path(&path)
+        .unwrap();
+    rig
+}
+
+/// The id of the program the Rust debugger would be told of (`None`: it is told of none).
+fn told_program(rig: &Rig) -> Option<String> {
+    let (plugin, program) = rig.app.debug_program_for_start_for_test()?;
+    assert_eq!(&*plugin, "rusty");
+    program
+}
+
+const MOL: &[(&str, &str, &str, &str)] = &[
+    ("tester", "bin", "tester", "crates/tester"),
+    ("tokenizer", "lib", "tokenizer", "crates/tokenizer"),
+];
+
+#[test]
+fn a_file_of_the_package_that_has_the_binary_debugs_that_binary() {
+    let rig = workspace_that_runs_a_command(MOL, "crates/tester/src/other.rs");
+
+    assert_eq!(told_program(&rig).as_deref(), Some("tester:bin:tester"));
+}
+
+#[test]
+fn a_file_of_a_library_crate_debugs_the_only_program_the_project_has() {
+    // This is the molLang case: the binary is `tester`, and the file in front is in a library.
+    let rig = workspace_that_runs_a_command(MOL, "crates/tokenizer/src/lib.rs");
+
+    assert_eq!(told_program(&rig).as_deref(), Some("tester:bin:tester"));
+}
+
+#[test]
+fn a_file_of_a_library_crate_in_a_project_with_two_programs_is_left_to_the_user() {
+    let rig = workspace_that_runs_a_command(
+        &[
+            ("first", "bin", "first", "crates/first"),
+            ("second", "bin", "second", "crates/second"),
+            ("lib", "lib", "lib", "crates/lib"),
+        ],
+        "crates/lib/src/lib.rs",
+    );
+
+    assert_eq!(told_program(&rig), None);
+}
+
+#[test]
+fn a_file_of_the_package_of_one_of_two_programs_debugs_that_one() {
+    let rig = workspace_that_runs_a_command(
+        &[
+            ("first", "bin", "first", "crates/first"),
+            ("second", "bin", "second", "crates/second"),
+        ],
+        "crates/second/src/helper.rs",
+    );
+
+    assert_eq!(told_program(&rig).as_deref(), Some("second:bin:second"));
+}
+
+#[test]
+fn a_package_with_a_binary_and_an_example_debugs_the_binary_that_is_named_like_the_package() {
+    let rig = workspace_that_runs_a_command(
+        &[
+            ("app", "bin", "app", "crates/app"),
+            ("app", "example", "demo", "crates/app"),
+        ],
+        "crates/app/src/lib.rs",
+    );
+
+    assert_eq!(told_program(&rig).as_deref(), Some("app:bin:app"));
+}
+
 // --- .trcode/launch.toml: how a file is debugged ---
 
 /// A project whose `.trcode/launch.toml` is `launch`, with the plugins, and its programs worked

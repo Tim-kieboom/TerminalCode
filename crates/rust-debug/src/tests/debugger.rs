@@ -211,6 +211,8 @@ fn with_no_configuration_the_plugin_says_what_to_do() {
     let said = failure(prepare(None, "linux-x86_64"));
 
     assert!(said.contains("choose one with the Run picker"), "{said}");
+    // It does not say they are unknown: when there are none, the editor has said so itself.
+    assert!(!said.contains("are not known"), "{said}");
 }
 
 #[test]

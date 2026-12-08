@@ -50,7 +50,7 @@ fn prepare(
     let Some(config) = config else {
         return failed(
             request,
-            "no program to debug: the project's binaries and examples are not known (they are listed when the editor starts, and when Cargo.toml changes); choose one with the Run picker",
+            "no program to debug: the editor could not tell which binary or example of cargo to debug (the Run picker has none chosen, and the file in front is not in a package that has just one); choose one with the Run picker (ctrl+k r). They are worked out when the editor starts and when Cargo.toml changes",
         );
     };
     if let Some(program) = &config.program {

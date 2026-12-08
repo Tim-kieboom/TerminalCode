@@ -154,6 +154,12 @@ impl App {
             (Some(plugin), Some(other)) if plugin == other => {
                 Some((plugin, chosen.map(|(config, _)| config)))
             }
+            // What the Run key starts is no program of cargo (a command of the project's own, a
+            // file to open): the program the file in front belongs to is what Debug is for.
+            (Some(plugin), None) => {
+                let program = self.cargo_program_of_file(&plugin);
+                Some((plugin, program))
+            }
             (Some(plugin), _) => Some((plugin, None)),
             (None, Some(plugin)) => Some((plugin, chosen.map(|(config, _)| config))),
             (None, None) => None,
@@ -218,6 +224,80 @@ impl App {
     pub(crate) fn debugger_for_start_for_test(&self) -> Result<Option<(Box<str>, bool)>, String> {
         self.debugger_for_start()
             .map(|chosen| chosen.map(|(plugin, config)| (plugin, config.is_some())))
+    }
+
+    /// The program of cargo that the file in front is part of, when the Run picker has no program
+    /// of cargo chosen: of the programs whose source `plugin` debugs, the one in the package (the
+    /// nearest folder with a `Cargo.toml`) that has the file, or the only one the project has. The
+    /// package's own binary (named like it) wins over its other binaries and its examples. `None`
+    /// when that is more than one: the user chooses.
+    fn cargo_program_of_file(&self, plugin: &str) -> Option<RunConfig> {
+        let file = self.state.editor().buffer().path()?.to_owned();
+        let list = self.runs.list.as_ref()?;
+        let programs: Vec<(&RunConfig, &crate::launch::Target)> = list
+            .iter()
+            .filter(|config| config.is_available())
+            .filter_map(|config| match config.what() {
+                What::Cargo(target) => Some((config, target)),
+                _ => None,
+            })
+            .filter(|(_, target)| {
+                target
+                    .source()
+                    .extension()
+                    .and_then(|extension| {
+                        self.debugger_for_extension(&extension.to_string_lossy())
+                            .ok()
+                            .flatten()
+                    })
+                    .is_some_and(|found| &*found == plugin)
+            })
+            .collect();
+        // The packages that have the file in their folder; the deepest is the one it is part of.
+        let folder_of =
+            |target: &crate::launch::Target| target.manifest().parent().map(Path::to_owned);
+        let deepest = programs
+            .iter()
+            .filter_map(|(_, target)| folder_of(target))
+            .filter(|folder| file.starts_with(folder))
+            .max_by_key(|folder| folder.components().count());
+        let in_package: Vec<&(&RunConfig, &crate::launch::Target)> = match &deepest {
+            Some(deepest) => programs
+                .iter()
+                .filter(|(_, target)| folder_of(target).as_ref() == Some(deepest))
+                .collect(),
+            None => Vec::new(),
+        };
+        let chosen = match in_package.as_slice() {
+            [only] => Some(only),
+            [] => match programs.as_slice() {
+                // The file is in no package that has a program: the project's only one.
+                [only] => return Some(only.0.clone()),
+                _ => None,
+            },
+            several => {
+                // The package's own binary, when it has one of that name.
+                let own: Vec<_> = several
+                    .iter()
+                    .filter(|(_, target)| {
+                        target.id().kind().as_str() == "bin"
+                            && target.id().name() == target.id().package()
+                    })
+                    .collect();
+                match own.as_slice() {
+                    [only] => Some(*only),
+                    _ => None,
+                }
+            }
+        };
+        chosen.map(|(config, _)| (*config).clone())
+    }
+
+    /// The plugin Debug would use and the id of the run configuration it would be told of, for tests.
+    #[cfg(test)]
+    pub(crate) fn debug_program_for_start_for_test(&self) -> Option<(Box<str>, Option<String>)> {
+        let (plugin, config) = self.debugger_for_start().ok()??;
+        Some((plugin, config.map(|config| config.id().to_string())))
     }
 
     /// The running plugin that is the debugger of files ending in `extension`, if one.
