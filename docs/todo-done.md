@@ -562,3 +562,7 @@ Group 3, moved to the post-0.1.0 backlog: auto-scroll while dragging (needs a re
 ## Release 0.27.0
 - [x] Version 0.27.0 (after 0.26.0: Debug finds the program when the chosen Run is a command)
 - [x] Debug in a Rust file no longer fails with "no program to debug" when the chosen Run configuration is a command (a `[[run]]` with `command = "cargo"`): the editor debugs the program of the file's package (its binary named like the package, else its only program), else the project's only program, and still asks when it cannot tell; the Rust debugger's message says so instead of claiming the programs are unknown
+
+## Release 0.27.1
+- [x] Version 0.27.1 (after 0.27.0: a smaller binary)
+- [x] A `[profile.release]` with `strip`, fat LTO and one codegen unit: the Linux x86_64 binary goes from 43.2 MB to 29.5 MB (strip alone: 33.8 MB), at the cost of a slower release build (4m35s on a desktop). `panic` stays unwind: the terminal emulator of the pty crate recovers from a panic with `catch_unwind`
