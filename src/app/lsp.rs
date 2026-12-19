@@ -464,10 +464,17 @@ impl App {
     /// so a burst of typing between two frames is one message.
     pub(crate) fn lsp_sync(&mut self) {
         // A tab that closed leaves what the server said about its file listed.
-        let open = self.state.workspace().open_paths();
-        self.state
-            .closed_diagnostics_mut()
-            .settle(&open, std::time::Instant::now());
+        let documents: Vec<_> = self
+            .state
+            .workspace()
+            .documents_with_paths()
+            .into_iter()
+            .map(|(document, _)| document)
+            .collect();
+        self.state.closed_diagnostics_mut().settle(
+            |document| documents.contains(&document),
+            std::time::Instant::now(),
+        );
         let project = self.project_root();
         let Some(manager) = self.lsp.manager.as_mut() else {
             return;

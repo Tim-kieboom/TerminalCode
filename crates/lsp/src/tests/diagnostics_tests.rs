@@ -429,16 +429,16 @@ fn listed(closed: &ClosedDiagnostics) -> Vec<usize> {
 fn what_a_server_said_about_an_open_file_is_listed_when_its_tab_closes() {
     let path = PathBuf::from("/p/a.rs");
     let mut closed = ClosedDiagnostics::default();
-    closed.note_open(path.clone(), vec![raw(1), raw(2)]);
+    closed.note_open(doc(1), path.clone(), vec![raw(1), raw(2)]);
     assert!(
         listed(&closed).is_empty(),
         "an open file is listed by its document"
     );
 
-    closed.settle(&[path], Instant::now());
+    closed.settle(|document| document == doc(1), Instant::now());
     assert!(listed(&closed).is_empty(), "still open");
 
-    closed.settle(&[], Instant::now());
+    closed.settle(|_| false, Instant::now());
     assert_eq!(listed(&closed), [2]);
 }
 
@@ -447,8 +447,8 @@ fn the_server_clearing_a_file_just_closed_does_not_take_its_problems_away() {
     let path = PathBuf::from("/p/a.rs");
     let mut closed = ClosedDiagnostics::default();
     let now = Instant::now();
-    closed.note_open(path.clone(), vec![raw(1)]);
-    closed.settle(&[], now);
+    closed.note_open(doc(1), path.clone(), vec![raw(1)]);
+    closed.settle(|_| false, now);
 
     closed.set_at(path.clone(), Vec::new(), now + Duration::from_millis(300));
     assert_eq!(
@@ -467,8 +467,8 @@ fn an_empty_answer_long_after_the_close_takes_the_problems_away() {
     let path = PathBuf::from("/p/a.rs");
     let mut closed = ClosedDiagnostics::default();
     let now = Instant::now();
-    closed.note_open(path.clone(), vec![raw(1)]);
-    closed.settle(&[], now);
+    closed.note_open(doc(1), path.clone(), vec![raw(1)]);
+    closed.settle(|_| false, now);
 
     closed.set_at(path, Vec::new(), now + Duration::from_secs(60));
     assert!(listed(&closed).is_empty());
@@ -479,8 +479,8 @@ fn a_new_answer_after_the_close_replaces_the_problems() {
     let path = PathBuf::from("/p/a.rs");
     let mut closed = ClosedDiagnostics::default();
     let now = Instant::now();
-    closed.note_open(path.clone(), vec![raw(1)]);
-    closed.settle(&[], now);
+    closed.note_open(doc(1), path.clone(), vec![raw(1)]);
+    closed.settle(|_| false, now);
 
     closed.set_at(path.clone(), vec![raw(7), raw(8), raw(9)], now);
     assert_eq!(listed(&closed), [3]);
@@ -495,9 +495,9 @@ fn a_new_answer_after_the_close_replaces_the_problems() {
 fn opening_a_file_again_forgets_what_was_kept_of_it() {
     let path = PathBuf::from("/p/a.rs");
     let mut closed = ClosedDiagnostics::default();
-    closed.note_open(path.clone(), vec![raw(1)]);
-    closed.settle(&[], Instant::now());
+    closed.note_open(doc(1), path.clone(), vec![raw(1)]);
+    closed.settle(|_| false, Instant::now());
 
-    closed.note_open(path, Vec::new());
+    closed.note_open(doc(1), path, Vec::new());
     assert!(listed(&closed).is_empty());
 }

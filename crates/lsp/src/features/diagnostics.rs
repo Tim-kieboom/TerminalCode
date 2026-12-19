@@ -258,8 +258,10 @@ const FORGETTING: Duration = Duration::from_secs(5);
 #[derive(Debug, Default)]
 pub struct ClosedDiagnostics {
     files: HashMap<PathBuf, Vec<RawDiagnostic>>,
-    /// What the server last said about each file that is open.
-    open: HashMap<PathBuf, Vec<RawDiagnostic>>,
+    /// What the server last said about each open document, with its file (the document is how it
+    /// is known to be open: the path of a tab and the one in a server's address need not be written
+    /// the same).
+    open: HashMap<DocumentId, (PathBuf, Vec<RawDiagnostic>)>,
     /// Files closed a moment ago, and when.
     closing: HashMap<PathBuf, Instant>,
 }
@@ -286,29 +288,34 @@ impl ClosedDiagnostics {
         self.files.insert(path, diagnostics);
     }
 
-    /// The server said this about `path`, which is open: the open document has its own, and this is
-    /// kept for when the tab closes.
-    pub fn note_open(&mut self, path: PathBuf, diagnostics: Vec<RawDiagnostic>) {
+    /// The server said this about `path`, the file of the open `document`: the document has its own,
+    /// and this is kept for when its tab closes.
+    pub fn note_open(
+        &mut self,
+        document: DocumentId,
+        path: PathBuf,
+        diagnostics: Vec<RawDiagnostic>,
+    ) {
         self.files.remove(&path);
         self.closing.remove(&path);
         if diagnostics.is_empty() {
-            self.open.remove(&path);
+            self.open.remove(&document);
         } else {
-            self.open.insert(path, diagnostics);
+            self.open.insert(document, (path, diagnostics));
         }
     }
 
-    /// Files that are no longer in `open_paths` were closed: what the server last said about them
+    /// Documents that are no longer open were closed: what the server last said about their files
     /// is listed as the problems of a file that is not open.
-    pub fn settle(&mut self, open_paths: &[PathBuf], now: Instant) {
-        let closed: Vec<PathBuf> = self
+    pub fn settle(&mut self, is_open: impl Fn(DocumentId) -> bool, now: Instant) {
+        let closed: Vec<DocumentId> = self
             .open
             .keys()
-            .filter(|path| !open_paths.contains(path))
-            .cloned()
+            .copied()
+            .filter(|document| !is_open(*document))
             .collect();
-        for path in closed {
-            if let Some(diagnostics) = self.open.remove(&path) {
+        for document in closed {
+            if let Some((path, diagnostics)) = self.open.remove(&document) {
                 self.files.insert(path.clone(), diagnostics);
                 self.closing.insert(path, now);
             }

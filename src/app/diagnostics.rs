@@ -20,16 +20,19 @@ impl App {
             return;
         };
         // A document the server is still told about but whose tab is gone is a closed file.
-        let open = crate::lsp::uri::uri_to_path(&published.uri)
-            .is_some_and(|path| self.state.workspace().open_paths().contains(&path));
-        let Some(document) = self.document_with_uri(key, &published.uri).filter(|_| open) else {
+        let Some(document) = self
+            .document_with_uri(key, &published.uri)
+            .filter(|document| self.state.workspace().has_document(*document))
+        else {
             self.take_closed_diagnostics(published);
             return;
         };
         if let Some(path) = crate::lsp::uri::uri_to_path(&published.uri) {
-            self.state
-                .closed_diagnostics_mut()
-                .note_open(path, published.diagnostics.clone());
+            self.state.closed_diagnostics_mut().note_open(
+                document,
+                path,
+                published.diagnostics.clone(),
+            );
         }
         let ranges: Vec<_> = published
             .diagnostics
