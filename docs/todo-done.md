@@ -566,3 +566,7 @@ Group 3, moved to the post-0.1.0 backlog: auto-scroll while dragging (needs a re
 ## Release 0.27.1
 - [x] Version 0.27.1 (after 0.27.0: a smaller binary)
 - [x] A `[profile.release]` with `strip`, fat LTO and one codegen unit: the Linux x86_64 binary goes from 43.2 MB to 29.5 MB (strip alone: 33.8 MB), at the cost of a slower release build (4m35s on a desktop). `panic` stays unwind: the terminal emulator of the pty crate recovers from a panic with `catch_unwind`
+
+## Release 0.27.2
+- [x] Version 0.27.2 (after 0.27.1: the problems of a closed file stay in Errors)
+- [x] The problems a language server reports for a file stay in the Errors list when the file's tab is closed: rust-analyzer clears a file it is told was closed and does not say its `cargo check` problems again until the next check, so the rows used to vanish with the tab. The last word about each open file is kept as its closed rows, and the server's empty answer in the 5 seconds after the close is ignored (`docs/design.md`, "Problems in files that are not open"); an open document is told by its id, not by its path, since the two paths need not be written the same on Windows
