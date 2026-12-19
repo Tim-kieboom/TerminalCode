@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -246,30 +247,80 @@ impl Diagnostics {
     }
 }
 
+/// How long a server's empty answer about a file just closed is taken as its forgetting the file
+/// (rust-analyzer clears a file when told it was closed) and not as the file being fine.
+const FORGETTING: Duration = Duration::from_secs(5);
+
 /// What a server published about files that are not open: kept as it was sent (positions, not
-/// bytes: there is no text to place them in), so the Errors view can list them.
+/// bytes: there is no text to place them in), so the Errors view can list them. What it said about
+/// a file that is open is kept too, so that it is still listed when the tab is closed: a checker
+/// does not say it again until it runs again.
 #[derive(Debug, Default)]
 pub struct ClosedDiagnostics {
     files: HashMap<PathBuf, Vec<RawDiagnostic>>,
+    /// What the server last said about each file that is open.
+    open: HashMap<PathBuf, Vec<RawDiagnostic>>,
+    /// Files closed a moment ago, and when.
+    closing: HashMap<PathBuf, Instant>,
 }
 
 impl ClosedDiagnostics {
-    /// Replaces what `path` has; nothing at all forgets the file.
+    /// Replaces what `path` has; nothing at all forgets the file, except right after the file was
+    /// closed, when the server clearing it is not news.
     pub fn set(&mut self, path: PathBuf, diagnostics: Vec<RawDiagnostic>) {
+        self.set_at(path, diagnostics, Instant::now());
+    }
+
+    pub(crate) fn set_at(&mut self, path: PathBuf, diagnostics: Vec<RawDiagnostic>, now: Instant) {
         if diagnostics.is_empty() {
-            self.files.remove(&path);
+            let just_closed = self
+                .closing
+                .remove(&path)
+                .is_some_and(|closed| now.saturating_duration_since(closed) < FORGETTING);
+            if !just_closed {
+                self.files.remove(&path);
+            }
             return;
         }
+        self.closing.remove(&path);
         self.files.insert(path, diagnostics);
     }
 
-    /// Forgets a file (it was opened: the open document has its own now).
-    pub fn remove(&mut self, path: &Path) {
-        self.files.remove(path);
+    /// The server said this about `path`, which is open: the open document has its own, and this is
+    /// kept for when the tab closes.
+    pub fn note_open(&mut self, path: PathBuf, diagnostics: Vec<RawDiagnostic>) {
+        self.files.remove(&path);
+        self.closing.remove(&path);
+        if diagnostics.is_empty() {
+            self.open.remove(&path);
+        } else {
+            self.open.insert(path, diagnostics);
+        }
+    }
+
+    /// Files that are no longer in `open_paths` were closed: what the server last said about them
+    /// is listed as the problems of a file that is not open.
+    pub fn settle(&mut self, open_paths: &[PathBuf], now: Instant) {
+        let closed: Vec<PathBuf> = self
+            .open
+            .keys()
+            .filter(|path| !open_paths.contains(path))
+            .cloned()
+            .collect();
+        for path in closed {
+            if let Some(diagnostics) = self.open.remove(&path) {
+                self.files.insert(path.clone(), diagnostics);
+                self.closing.insert(path, now);
+            }
+        }
+        self.closing
+            .retain(|_, closed| now.saturating_duration_since(*closed) < FORGETTING);
     }
 
     pub fn clear_all(&mut self) {
         self.files.clear();
+        self.open.clear();
+        self.closing.clear();
     }
 
     /// Every file that has some, with what it has.

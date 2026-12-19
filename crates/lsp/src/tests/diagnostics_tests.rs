@@ -1,8 +1,11 @@
 use serde_json::json;
 
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
 use crate::diagnostics::{map_range, parse_published};
 use crate::position::LspPosition;
-use crate::{ByteChange, Diagnostic, Diagnostics, Severity};
+use crate::{ByteChange, ClosedDiagnostics, Diagnostic, Diagnostics, RawDiagnostic, Severity};
 use trcode_ids::DocumentId;
 
 fn change(start: usize, old_end: usize, new_end: usize) -> ByteChange {
@@ -403,4 +406,98 @@ fn severities_sort_with_the_worst_first() {
             Severity::Hint
         ]
     );
+}
+
+// ---- what a server said about a file that was open
+
+fn raw(line: u32) -> RawDiagnostic {
+    RawDiagnostic {
+        start: LspPosition { line, character: 0 },
+        end: LspPosition { line, character: 1 },
+        severity: Severity::Error,
+        message: format!("problem on {line}"),
+        source: None,
+        code: None,
+    }
+}
+
+fn listed(closed: &ClosedDiagnostics) -> Vec<usize> {
+    closed.files().map(|(_, found)| found.len()).collect()
+}
+
+#[test]
+fn what_a_server_said_about_an_open_file_is_listed_when_its_tab_closes() {
+    let path = PathBuf::from("/p/a.rs");
+    let mut closed = ClosedDiagnostics::default();
+    closed.note_open(path.clone(), vec![raw(1), raw(2)]);
+    assert!(
+        listed(&closed).is_empty(),
+        "an open file is listed by its document"
+    );
+
+    closed.settle(&[path], Instant::now());
+    assert!(listed(&closed).is_empty(), "still open");
+
+    closed.settle(&[], Instant::now());
+    assert_eq!(listed(&closed), [2]);
+}
+
+#[test]
+fn the_server_clearing_a_file_just_closed_does_not_take_its_problems_away() {
+    let path = PathBuf::from("/p/a.rs");
+    let mut closed = ClosedDiagnostics::default();
+    let now = Instant::now();
+    closed.note_open(path.clone(), vec![raw(1)]);
+    closed.settle(&[], now);
+
+    closed.set_at(path.clone(), Vec::new(), now + Duration::from_millis(300));
+    assert_eq!(
+        listed(&closed),
+        [1],
+        "rust-analyzer clears a file it was told is closed"
+    );
+
+    // The next empty answer is news.
+    closed.set_at(path, Vec::new(), now + Duration::from_millis(600));
+    assert!(listed(&closed).is_empty());
+}
+
+#[test]
+fn an_empty_answer_long_after_the_close_takes_the_problems_away() {
+    let path = PathBuf::from("/p/a.rs");
+    let mut closed = ClosedDiagnostics::default();
+    let now = Instant::now();
+    closed.note_open(path.clone(), vec![raw(1)]);
+    closed.settle(&[], now);
+
+    closed.set_at(path, Vec::new(), now + Duration::from_secs(60));
+    assert!(listed(&closed).is_empty());
+}
+
+#[test]
+fn a_new_answer_after_the_close_replaces_the_problems() {
+    let path = PathBuf::from("/p/a.rs");
+    let mut closed = ClosedDiagnostics::default();
+    let now = Instant::now();
+    closed.note_open(path.clone(), vec![raw(1)]);
+    closed.settle(&[], now);
+
+    closed.set_at(path.clone(), vec![raw(7), raw(8), raw(9)], now);
+    assert_eq!(listed(&closed), [3]);
+    closed.set_at(path, Vec::new(), now);
+    assert!(
+        listed(&closed).is_empty(),
+        "the close is over once the server said something new"
+    );
+}
+
+#[test]
+fn opening_a_file_again_forgets_what_was_kept_of_it() {
+    let path = PathBuf::from("/p/a.rs");
+    let mut closed = ClosedDiagnostics::default();
+    closed.note_open(path.clone(), vec![raw(1)]);
+    closed.settle(&[], Instant::now());
+
+    closed.note_open(path, Vec::new());
+    assert!(listed(&closed).is_empty());
 }

@@ -121,3 +121,49 @@ fn a_row_opens_the_file_with_the_cursor_on_the_problem() {
         "an open file is listed by its document"
     );
 }
+
+/// A rig whose server publishes one problem about the file in front when it opens, and nothing at
+/// all about it when it is told the file was closed (what rust-analyzer does).
+fn forgetting_server() -> (Rig, tempfile::TempDir, PathBuf) {
+    let (dir, file) = rust_project();
+    let uri = json!(crate::lsp::uri::file_uri(&file).unwrap());
+    let (sent, _received) = std::sync::mpsc::channel();
+    let launcher = FakeLauncher::new(move |_| {
+        let uri = uri.clone();
+        responding(sent.clone(), move |message| match method_of(message) {
+            Some("textDocument/didOpen") => vec![publication(
+                &uri,
+                json!(null),
+                vec![diagnostic_json((2, 4), (2, 9), 1, "mismatched types")],
+            )],
+            Some("textDocument/didClose") => vec![publication(&uri, json!(null), Vec::new())],
+            _ => Vec::new(),
+        })
+    });
+    let mut rig = rig(dir.path(), std::slice::from_ref(&file), launcher);
+    rig.look();
+    rig.wait_for_status(Some("rust-analyzer"));
+    rig.sync();
+    (rig, dir, file)
+}
+
+#[test]
+fn the_problems_of_a_file_stay_listed_when_its_tab_is_closed_and_the_server_clears_it() {
+    let (mut rig, _dir, file) = forgetting_server();
+    rig.wait_until("the row", |rig| !rows(rig).is_empty());
+    assert!(matches!(rows(&rig)[0].1, ErrorTarget::Document(_)));
+
+    rig.app.run_action(Action::CloseTab);
+    rig.sync();
+    // The server's empty answer to the close arrives.
+    std::thread::sleep(Duration::from_millis(300));
+    while let Ok(event) = rig.events.try_recv() {
+        rig.app.handle_event(event);
+    }
+    rig.sync();
+
+    let rows = rows(&rig);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].1, ErrorTarget::File(file));
+    assert!(rows[0].0.ends_with("mismatched types"), "{rows:?}");
+}
