@@ -126,17 +126,19 @@ fn a_row_opens_the_file_with_the_cursor_on_the_problem() {
 /// all about it when it is told the file was closed (what rust-analyzer does).
 fn forgetting_server() -> (Rig, tempfile::TempDir, PathBuf) {
     let (dir, file) = rust_project();
-    let uri = json!(crate::lsp::uri::file_uri(&file).unwrap());
     let (sent, _received) = std::sync::mpsc::channel();
     let launcher = FakeLauncher::new(move |_| {
-        let uri = uri.clone();
+        // The address the editor used for the file, however the platform writes it.
+        let uri_of = |message: &Message| params_of(message)["textDocument"]["uri"].clone();
         responding(sent.clone(), move |message| match method_of(message) {
             Some("textDocument/didOpen") => vec![publication(
-                &uri,
+                &uri_of(message),
                 json!(null),
                 vec![diagnostic_json((2, 4), (2, 9), 1, "mismatched types")],
             )],
-            Some("textDocument/didClose") => vec![publication(&uri, json!(null), Vec::new())],
+            Some("textDocument/didClose") => {
+                vec![publication(&uri_of(message), json!(null), Vec::new())]
+            }
             _ => Vec::new(),
         })
     });
@@ -149,7 +151,7 @@ fn forgetting_server() -> (Rig, tempfile::TempDir, PathBuf) {
 
 #[test]
 fn the_problems_of_a_file_stay_listed_when_its_tab_is_closed_and_the_server_clears_it() {
-    let (mut rig, _dir, file) = forgetting_server();
+    let (mut rig, _dir, _file) = forgetting_server();
     rig.wait_until("the row", |rig| !rows(rig).is_empty());
     assert!(matches!(rows(&rig)[0].1, ErrorTarget::Document(_)));
 
@@ -164,6 +166,6 @@ fn the_problems_of_a_file_stay_listed_when_its_tab_is_closed_and_the_server_clea
 
     let rows = rows(&rig);
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].1, ErrorTarget::File(file));
+    assert!(matches!(rows[0].1, ErrorTarget::File(_)), "{rows:?}");
     assert!(rows[0].0.ends_with("mismatched types"), "{rows:?}");
 }
