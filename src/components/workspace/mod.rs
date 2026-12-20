@@ -29,7 +29,7 @@ use bulk::ClosedTab;
 pub(crate) use bulk::{CloseMany, CloseScope, SaveAll};
 pub(crate) use diff::{ChangeJump, too_large};
 pub(crate) use disk::{DiskEvent, LspDocument, SaveOutcome};
-pub(crate) use excerpt::ExcerptItem;
+pub(crate) use excerpt::{ExcerptItem, ExcerptSource};
 pub(crate) use panes::neighbor_score;
 pub(crate) use recovery::Opened;
 pub(crate) use tree::Divider;

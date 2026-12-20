@@ -170,7 +170,15 @@ impl Workspace {
         } else {
             pane.active.min(pane.tabs.len().saturating_sub(1))
         };
-        for document in removed.documents() {
+        self.drop_unheld(removed.documents());
+        if self.panes[index].tabs.is_empty() {
+            self.remove_pane(index);
+        }
+    }
+
+    /// Closes the documents among `documents` that no tab has a view of any more.
+    pub(super) fn drop_unheld(&mut self, documents: Vec<DocumentId>) {
+        for document in documents {
             if self.views_of(document) > 0 {
                 continue;
             }
@@ -178,9 +186,6 @@ impl Workspace {
                 self.forgotten.push(gone.syntax.key());
             }
             self.docs_version += 1;
-        }
-        if self.panes[index].tabs.is_empty() {
-            self.remove_pane(index);
         }
     }
 

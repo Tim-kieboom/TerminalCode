@@ -312,3 +312,66 @@ fn the_button_is_at_the_right_end_of_the_title_row_when_there_is_room() {
         "the title is in the way"
     );
 }
+
+fn issue(file: &str, line: usize, severity: Severity, message: &str) -> Problem {
+    Problem {
+        path: file.into(),
+        line,
+        severity,
+        message: message.to_owned(),
+    }
+}
+
+#[test]
+fn a_problem_gets_the_lines_around_it_and_a_note_with_what_the_server_said() {
+    let items = excerpt_items(vec![issue(
+        "a.rs",
+        10,
+        Severity::Error,
+        "mismatched types\nmore",
+    )]);
+
+    assert_eq!(items.len(), 1);
+    assert_eq!((items[0].first_line, items[0].lines), (7, 7));
+    assert_eq!(items[0].note.as_deref(), Some("error: mismatched types"));
+}
+
+#[test]
+fn a_problem_near_the_top_of_a_file_starts_at_its_first_line() {
+    let items = excerpt_items(vec![issue("a.rs", 1, Severity::Warning, "unused")]);
+
+    assert_eq!((items[0].first_line, items[0].lines), (0, 5));
+}
+
+#[test]
+fn problems_whose_lines_overlap_or_touch_share_a_snippet_and_the_worst_is_the_note() {
+    let items = excerpt_items(vec![
+        issue("a.rs", 20, Severity::Warning, "w"),
+        issue("a.rs", 10, Severity::Hint, "h"),
+        issue("a.rs", 14, Severity::Error, "e"),
+    ]);
+
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!((items[0].first_line, items[0].lines), (7, 17));
+    assert_eq!(items[0].note.as_deref(), Some("error: e (+2 more)"));
+}
+
+#[test]
+fn problems_far_apart_or_in_other_files_get_snippets_of_their_own_in_file_order() {
+    let items = excerpt_items(vec![
+        issue("b.rs", 5, Severity::Error, "b"),
+        issue("a.rs", 50, Severity::Error, "a2"),
+        issue("a.rs", 5, Severity::Error, "a1"),
+    ]);
+
+    let places: Vec<_> = items
+        .iter()
+        .map(|item| (item.path.to_str().unwrap(), item.first_line))
+        .collect();
+    assert_eq!(places, [("a.rs", 2), ("a.rs", 47), ("b.rs", 2)]);
+}
+
+#[test]
+fn no_problems_make_no_snippets() {
+    assert!(excerpt_items(Vec::new()).is_empty());
+}

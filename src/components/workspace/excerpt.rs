@@ -44,11 +44,33 @@ pub(crate) struct ExcerptItem {
     pub(crate) first_line: usize,
     /// How many lines it has, which is its height until the file is read.
     pub(crate) lines: usize,
+    /// What its title line says besides the file and the lines (the problem, for the error
+    /// view).
+    pub(crate) note: Option<String>,
+}
+
+/// What an excerpt tab was made from, which is how it is made again on a refresh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExcerptSource {
+    /// A list made by hand (the palette's demo).
+    Demo,
+    /// The problems the language servers published.
+    Errors,
+}
+
+impl ExcerptSource {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Demo => "Excerpts",
+            Self::Errors => "Errors",
+        }
+    }
 }
 
 /// The state of an excerpt tab.
 #[derive(Debug)]
 pub(super) struct ExcerptTab {
+    source: ExcerptSource,
     snippets: Vec<Snippet>,
     /// The snippet the cursor is in; its document and view are the tab's own.
     active: usize,
@@ -233,7 +255,11 @@ impl Workspace {
     /// Opens a tab with a snippet for each of `items`, in the focused pane. The first file is
     /// read now (the cursor starts in it); the others when they come into view. The reason
     /// when there is nothing to show or the first file cannot be read.
-    pub(crate) fn open_excerpt(&mut self, items: Vec<ExcerptItem>) -> Result<(), String> {
+    pub(crate) fn open_excerpt(
+        &mut self,
+        source: ExcerptSource,
+        items: Vec<ExcerptItem>,
+    ) -> Result<(), String> {
         let Some(first) = items.first() else {
             return Err("there is nothing to show in an excerpt tab".to_owned());
         };
@@ -262,6 +288,7 @@ impl Workspace {
 
         let mut tab = self.new_tab(document, view);
         tab.excerpt = Some(Box::new(ExcerptTab {
+            source,
             snippets,
             active: 0,
             first: 0,
@@ -360,6 +387,132 @@ impl Workspace {
         if excerpt.snippets[index].loaded.is_some() {
             self.enter_snippet(pane, tab_index, index, Entry::Keep);
         }
+    }
+
+    /// What the excerpt tab in front was made from, when there is one.
+    pub(crate) fn excerpt_source(&self) -> Option<ExcerptSource> {
+        Some(self.active_tab()?.excerpt.as_deref()?.source)
+    }
+
+    /// Makes the snippets of the excerpt tab in front again from `items`. The snippet the
+    /// cursor is in stays the active one when the new list has the place the cursor is at
+    /// (the cursor stays); otherwise it is the first. A snippet of a document with unsaved
+    /// changes that the list no longer has is kept, so that the changes are not lost out of
+    /// sight. The documents the tab no longer shows are closed. The reason when it cannot be
+    /// done, and then the tab is as it was.
+    pub(crate) fn refresh_excerpt(&mut self, items: Vec<ExcerptItem>) -> Result<(), String> {
+        let pane = self.focused_index();
+        let tab_index = self.panes[pane].active;
+        let tab = &self.panes[pane].tabs[tab_index];
+        let Some(excerpt) = tab.excerpt.as_deref() else {
+            return Err("this is not an excerpt tab".to_owned());
+        };
+        let old_documents = excerpt.documents();
+        let old_active = excerpt.active;
+        let old_head = tab.view.selections().primary().head();
+        let old_document = tab.document;
+
+        // The old snippets that stay: those with unsaved changes the new list leaves out.
+        let new_documents: Vec<Option<DocumentId>> = items
+            .iter()
+            .map(|item| self.document_of_path(&item.path))
+            .collect();
+        let keeps: Vec<bool> = excerpt
+            .snippets
+            .iter()
+            .map(|snippet| {
+                let Some(loaded) = &snippet.loaded else {
+                    return false;
+                };
+                self.documents[&loaded.document].buffer.is_dirty()
+                    && !new_documents.contains(&Some(loaded.document))
+            })
+            .collect();
+        if items.is_empty() && !keeps.contains(&true) {
+            return Err("there is nothing to show now".to_owned());
+        }
+
+        // Where the cursor goes: the snippet of the new list that has its place, else the
+        // old active snippet if it stays, else the first.
+        let place_of_cursor = items.iter().enumerate().position(|(index, item)| {
+            let range = item.first_line..item.first_line + item.lines;
+            new_documents[index] == Some(old_document) && range.contains(&old_head.line)
+        });
+        let active_stays = keeps.get(old_active).copied().unwrap_or(false);
+        let fresh_active = match (place_of_cursor, active_stays) {
+            (Some(index), _) => Some(index),
+            (None, true) => None,
+            (None, false) => Some(0),
+        };
+        let preloaded = match fresh_active {
+            Some(index) => Some(self.load_snippet(&items[index])?),
+            None => None,
+        };
+        let fresh_view = self.snippet_view();
+
+        let documents = &self.documents;
+        let Tab {
+            document,
+            view,
+            excerpt,
+            ..
+        } = &mut self.panes[pane].tabs[tab_index];
+        let Some(excerpt) = excerpt.as_deref_mut() else {
+            return Err("this is not an excerpt tab".to_owned());
+        };
+        if let Some(loaded) = excerpt.snippets[old_active].loaded.as_mut() {
+            loaded.view = std::mem::take(view);
+        }
+        let old = std::mem::take(&mut excerpt.snippets);
+        let mut snippets: Vec<Snippet> = items
+            .into_iter()
+            .map(|item| Snippet {
+                item,
+                loaded: None,
+                failure: None,
+            })
+            .collect();
+        let mut active = fresh_active.unwrap_or(0);
+        for (index, snippet) in old.into_iter().enumerate() {
+            if keeps[index] {
+                if index == old_active && fresh_active.is_none() {
+                    active = snippets.len();
+                }
+                snippets.push(snippet);
+            }
+        }
+
+        match (fresh_active, preloaded) {
+            (Some(index), Some(mut loaded)) => {
+                let buffer = &documents[&loaded.document].buffer;
+                let lines = lines_of(buffer, &loaded.bytes);
+                let stays = loaded.document == old_document && lines.contains(&old_head.line);
+                let at = match stays {
+                    true => buffer.clamp_position(old_head),
+                    false => Position::new(lines.start, 0),
+                };
+                *view = fresh_view;
+                view.restore(at, Scroll::default());
+                *document = loaded.document;
+                loaded.view = ViewState::default();
+                snippets[index].loaded = Some(loaded);
+            }
+            _ => {
+                if let Some(loaded) = snippets[active].loaded.as_mut() {
+                    *view = std::mem::take(&mut loaded.view);
+                    *document = loaded.document;
+                }
+            }
+        }
+        excerpt.snippets = snippets;
+        excerpt.active = active;
+        excerpt.first = 0;
+        excerpt.shown.clear();
+        excerpt.seen = None;
+        excerpt.follow = true;
+
+        self.drop_unheld(old_documents);
+        Ok(())
     }
 
     /// `down` on the last line of a snippet (or `up` on the first) goes to the first line of
@@ -609,12 +762,16 @@ impl Workspace {
                 continue;
             };
             let lines = lines_of(&document.buffer, &loaded.bytes);
-            let title = format!(
+            let place = format!(
                 "{} ({}-{})",
                 display_name(&document.buffer),
                 lines.start + 1,
                 lines.end
             );
+            let title = match &snippet.item.note {
+                Some(note) => format!("{place}  {note}"),
+                None => place,
+            };
             let here = focused && is_active;
             let block = outer.block(theme, Some(&title), here);
             frame.render_widget(block, *rect);
@@ -701,5 +858,5 @@ fn frames() -> (PaneFrame, PaneFrame) {
 
 /// What the title of an excerpt tab says.
 pub(super) fn excerpt_title(excerpt: &ExcerptTab) -> String {
-    format!("Excerpts ({})", excerpt.len())
+    format!("{} ({})", excerpt.source.name(), excerpt.len())
 }

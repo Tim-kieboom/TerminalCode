@@ -13,9 +13,11 @@ use crate::components::text::short_path;
 use crate::ids::DocumentId;
 use crate::lsp::Severity;
 
+pub(crate) use excerpts::{Problem, excerpt_items};
 use selection::{Pin, Selection};
 pub(crate) use selection::{ProblemId, identify};
 
+mod excerpts;
 mod render;
 mod selection;
 #[cfg(test)]

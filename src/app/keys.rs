@@ -470,6 +470,8 @@ impl App {
             Action::OpenLaunchFile => self.open_launch_file(),
             Action::GitOpenDiff => self.open_diff_of_active(),
             Action::ExcerptOpenDemo => self.open_excerpt_demo(),
+            Action::ExcerptOpenErrors => self.open_excerpt_errors(),
+            Action::ExcerptRefresh => self.refresh_excerpt(),
             Action::NextChange => self.jump_to_change(true),
             Action::PreviousChange => self.jump_to_change(false),
             Action::Debug => self.debug_start(),

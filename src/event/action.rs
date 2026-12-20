@@ -275,6 +275,10 @@ pub(crate) enum Action {
     /// Opens a tab with the first lines of each open file, one snippet each: the excerpt tab
     /// with a list made by hand, until the diff and error views make real ones.
     ExcerptOpenDemo,
+    /// Opens a tab with the lines around every problem the language servers have published.
+    ExcerptOpenErrors,
+    /// Makes the list of the excerpt tab in front again (the problems now, for the error view).
+    ExcerptRefresh,
     /// Moves the cursor to the next change (or the one before): in a diff tab the changes against
     /// `HEAD`, else the lines with a bar in the gutter. Goes round after the last.
     #[serde(alias = "diff_next_change")]
@@ -543,6 +547,8 @@ impl Action {
             Self::OpenLaunchFile => "Run: Open Launch File",
             Self::GitOpenDiff => "Git: Open Diff",
             Self::ExcerptOpenDemo => "Excerpt: Open Demo",
+            Self::ExcerptOpenErrors => "Excerpt: Open Errors",
+            Self::ExcerptRefresh => "Excerpt: Refresh",
             Self::NextChange => "Git: Next Change",
             Self::PreviousChange => "Git: Previous Change",
             Self::Debug => "Debug: Start",
@@ -717,6 +723,8 @@ impl Action {
             Self::OpenLaunchFile,
             Self::GitOpenDiff,
             Self::ExcerptOpenDemo,
+            Self::ExcerptOpenErrors,
+            Self::ExcerptRefresh,
             Self::NextChange,
             Self::PreviousChange,
             Self::Debug,

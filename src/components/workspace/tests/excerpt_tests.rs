@@ -7,7 +7,7 @@ use tempfile::TempDir;
 
 use crate::app::state::AppState;
 use crate::components::editor::{Editor, Motion};
-use crate::components::workspace::{CloseResult, ExcerptItem, Workspace};
+use crate::components::workspace::{CloseResult, ExcerptItem, ExcerptSource, Workspace};
 use crate::event::mouse::Clicks;
 use crate::ui::ComponentKind;
 use crate::ui::Render;
@@ -31,13 +31,14 @@ fn item(dir: &TempDir, name: &str, first_line: usize, lines: usize) -> ExcerptIt
         path: dir.path().join(name),
         first_line,
         lines,
+        note: None,
     }
 }
 
 /// A workspace with an excerpt tab of `items`.
 fn excerpt_of(items: Vec<ExcerptItem>) -> Workspace {
     let mut workspace = Workspace::new(Editor::default());
-    workspace.open_excerpt(items).unwrap();
+    workspace.open_excerpt(ExcerptSource::Demo, items).unwrap();
     workspace
 }
 
@@ -244,7 +245,10 @@ fn the_same_file_in_a_normal_tab_and_in_the_excerpt_tab_is_one_document() {
     workspace.open_path(&a).unwrap();
     let documents = workspace.document_count();
     workspace
-        .open_excerpt(vec![item(&dir, "a.txt", 0, 2), item(&dir, "b.txt", 0, 2)])
+        .open_excerpt(
+            ExcerptSource::Demo,
+            vec![item(&dir, "a.txt", 0, 2), item(&dir, "b.txt", 0, 2)],
+        )
         .unwrap();
     assert_eq!(
         workspace.document_count(),
@@ -331,7 +335,11 @@ fn a_file_that_cannot_be_read_is_said_in_its_snippet() {
 fn an_empty_list_makes_no_tab() {
     let mut workspace = Workspace::new(Editor::default());
 
-    assert!(workspace.open_excerpt(Vec::new()).is_err());
+    assert!(
+        workspace
+            .open_excerpt(ExcerptSource::Demo, Vec::new())
+            .is_err()
+    );
     assert_eq!(workspace.tab_count_for_test(), 1);
 }
 
@@ -404,4 +412,105 @@ fn a_click_in_another_snippet_puts_the_cursor_there() {
     type_in_cursor(&mut workspace, "X");
     assert!(text_of(&workspace, &dir.path().join("b.txt")).contains("Xb4"));
     assert!(text_of(&workspace, &dir.path().join("a.txt")).starts_with("a0"));
+}
+
+fn refreshed(workspace: &mut Workspace, items: Vec<ExcerptItem>) {
+    workspace.refresh_excerpt(items).unwrap();
+}
+
+#[test]
+fn a_refresh_makes_the_snippets_again_and_keeps_the_cursor_where_it_was() {
+    let dir = folder();
+    let mut workspace = excerpt_of(vec![item(&dir, "a.txt", 0, 3), item(&dir, "b.txt", 0, 3)]);
+    screen(&mut workspace);
+    press(&mut workspace, Motion::Down);
+    press(&mut workspace, Motion::Down);
+    press(&mut workspace, Motion::Down);
+    assert_eq!(cursor_in(&workspace), ("b.txt".to_owned(), 0));
+
+    // b now has its snippet higher up in the file, and a is gone from the list.
+    refreshed(
+        &mut workspace,
+        vec![item(&dir, "b.txt", 0, 5), item(&dir, "c.txt", 0, 2)],
+    );
+    let rows = screen(&mut workspace).join("\n");
+
+    assert_eq!(cursor_in(&workspace), ("b.txt".to_owned(), 0));
+    assert!(rows.contains("b4") && rows.contains("c0"), "{rows}");
+    assert!(!rows.contains("a0"), "{rows}");
+}
+
+#[test]
+fn a_refresh_closes_the_documents_the_tab_no_longer_shows() {
+    let dir = folder();
+    let mut workspace = excerpt_of(vec![item(&dir, "a.txt", 0, 2), item(&dir, "b.txt", 0, 2)]);
+    screen(&mut workspace);
+    let both = workspace.document_count();
+
+    refreshed(&mut workspace, vec![item(&dir, "b.txt", 0, 2)]);
+
+    assert_eq!(workspace.document_count(), both - 1);
+}
+
+#[test]
+fn a_refresh_keeps_a_snippet_of_a_document_with_unsaved_changes_the_list_leaves_out() {
+    let dir = folder();
+    let a = dir.path().join("a.txt");
+    let mut workspace = excerpt_of(vec![item(&dir, "a.txt", 0, 2), item(&dir, "b.txt", 0, 2)]);
+    screen(&mut workspace);
+    type_in_cursor(&mut workspace, "X");
+
+    refreshed(&mut workspace, vec![item(&dir, "b.txt", 0, 2)]);
+    let rows = screen(&mut workspace).join("\n");
+
+    assert!(rows.contains("Xa0"), "the edit is still in sight: {rows}");
+    assert!(text_of(&workspace, &a).starts_with("Xa0"));
+    assert_eq!(
+        cursor_in(&workspace).0,
+        "a.txt",
+        "the cursor stays where it was typing"
+    );
+}
+
+#[test]
+fn a_refresh_with_nothing_left_leaves_the_tab_as_it_was() {
+    let dir = folder();
+    let mut workspace = excerpt_of(vec![item(&dir, "a.txt", 0, 2), item(&dir, "b.txt", 0, 2)]);
+    screen(&mut workspace);
+
+    assert!(workspace.refresh_excerpt(Vec::new()).is_err());
+
+    let rows = screen(&mut workspace).join("\n");
+    assert!(rows.contains("a0") && rows.contains("b0"), "{rows}");
+}
+
+#[test]
+fn a_refresh_that_cannot_read_the_file_for_the_cursor_leaves_the_tab_as_it_was() {
+    let dir = folder();
+    let mut workspace = excerpt_of(vec![item(&dir, "a.txt", 0, 2), item(&dir, "b.txt", 0, 2)]);
+    screen(&mut workspace);
+
+    assert!(
+        workspace
+            .refresh_excerpt(vec![item(&dir, "missing.txt", 0, 2)])
+            .is_err()
+    );
+
+    let rows = screen(&mut workspace).join("\n");
+    assert!(rows.contains("a0") && rows.contains("b0"), "{rows}");
+}
+
+#[test]
+fn the_title_of_a_snippet_says_its_note() {
+    let dir = folder();
+    let mut noted = item(&dir, "a.txt", 0, 2);
+    noted.note = Some("error: mismatched types".to_owned());
+    let mut workspace = excerpt_of(vec![noted, item(&dir, "b.txt", 0, 2)]);
+
+    let rows = screen(&mut workspace);
+
+    assert!(
+        rows[1].contains("a.txt (1-2)") && rows[1].contains("error: mismatched types"),
+        "{rows:?}"
+    );
 }

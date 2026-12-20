@@ -169,3 +169,16 @@ fn the_problems_of_a_file_stay_listed_when_its_tab_is_closed_and_the_server_clea
     assert!(matches!(rows[0].1, ErrorTarget::File(_)), "{rows:?}");
     assert!(rows[0].0.ends_with("mismatched types"), "{rows:?}");
 }
+
+#[test]
+fn the_error_view_as_excerpts_shows_the_lines_around_a_problem_of_a_file_that_is_not_open() {
+    let (mut rig, _dir, _other) = about_another_file(in_project, false);
+    rig.wait_until("the row", |rig| !rows(rig).is_empty());
+
+    rig.app.run_action(Action::ExcerptOpenErrors);
+    let screen = rig.screen();
+
+    assert!(screen.contains("let x: u8 = 1000;"), "{screen}");
+    assert!(screen.contains("error: mismatched types"), "{screen}");
+    assert!(screen.contains("Errors (1)"), "{screen}");
+}
