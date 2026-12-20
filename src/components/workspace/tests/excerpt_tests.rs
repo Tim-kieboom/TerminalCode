@@ -327,9 +327,18 @@ fn a_file_that_cannot_be_read_is_said_in_its_snippet() {
         item(&dir, "missing.txt", 0, 1),
     ]);
 
-    let rows = screen(&mut workspace).join("\n");
+    let rows = screen(&mut workspace);
 
-    assert!(rows.contains("missing.txt"), "{rows}");
+    // The title and the reason both start with the path, which a narrow screen cuts short, so
+    // the folder's own name is what tells the snippet apart from the readable one.
+    let folder_name = dir
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let shown = rows.iter().filter(|row| row.contains(&folder_name)).count();
+    assert_eq!(shown, 2, "{rows:#?}");
 }
 
 #[test]

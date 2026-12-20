@@ -17,24 +17,35 @@ fn about_another_file(
     let other = about(dir.path());
     write(&other, "fn a() {}\n\nlet x: u8 = 1000;\n");
     let uri = json!(crate::lsp::uri::file_uri(&other).unwrap());
+    let name = other.file_name().unwrap().to_string_lossy().into_owned();
     let (sent, _received) = std::sync::mpsc::channel();
     let launcher = FakeLauncher::new(move |_| {
-        let uri = uri.clone();
-        responding(sent.clone(), move |message| match method_of(message) {
-            Some("textDocument/didOpen") => vec![publication(
-                &uri,
-                json!(null),
-                vec![diagnostic_json(
-                    (2, 4),
-                    (2, 9),
-                    1,
-                    "mismatched types\nexpected `u8`",
+        let fixed = uri.clone();
+        let name = name.clone();
+        responding(sent.clone(), move |message| {
+            // A server answers with the address the editor gave it, which is not always spelled
+            // like the one the file was written under (Windows has a short and a long form of a
+            // temp folder), so the file, once the editor opens it, is answered by its own address.
+            let uri = match params_of(message)["textDocument"]["uri"].as_str() {
+                Some(sent) if sent.ends_with(&name) => json!(sent),
+                _ => fixed.clone(),
+            };
+            match method_of(message) {
+                Some("textDocument/didOpen") => vec![publication(
+                    &uri,
+                    json!(null),
+                    vec![diagnostic_json(
+                        (2, 4),
+                        (2, 9),
+                        1,
+                        "mismatched types\nexpected `u8`",
+                    )],
                 )],
-            )],
-            Some("textDocument/didChange") if then_nothing => {
-                vec![publication(&uri, json!(null), Vec::new())]
+                Some("textDocument/didChange") if then_nothing => {
+                    vec![publication(&uri, json!(null), Vec::new())]
+                }
+                _ => Vec::new(),
             }
-            _ => Vec::new(),
         })
     });
     let mut rig = rig(dir.path(), std::slice::from_ref(&file), launcher);
