@@ -92,6 +92,8 @@ enum Direction {
 /// Where the cursor goes when it moves into another snippet.
 #[derive(Debug, Clone, Copy)]
 enum Entry {
+    /// Wherever the cursor of the snippet was: a click is about to place it.
+    Keep,
     /// The first line, from the left: `down` came from the snippet above.
     Top,
     /// The last line, as far right as `column` allows: `up` came from the snippet below.
@@ -297,10 +299,13 @@ impl Workspace {
         let end_line = (first + item.lines.max(1) - 1).min(last);
         let end_content = buffer.line_content(end_line).map_or(0, |line| line.len());
         let bytes = buffer.line_start_byte(first)..buffer.line_start_byte(end_line) + end_content;
+        // The cursor starts in the snippet: a view scrolls to its cursor.
+        let mut view = self.snippet_view();
+        view.restore(Position::new(first, 0), Scroll::default());
         Ok(Loaded {
             document,
             bytes,
-            view: self.snippet_view(),
+            view,
         })
     }
 
@@ -331,6 +336,30 @@ impl Workspace {
         excerpt.first = excerpt.first.saturating_add_signed(snippets).min(last);
         excerpt.follow = false;
         true
+    }
+
+    /// A press on a snippet other than the active one makes it the active one, before the
+    /// press places the cursor in it.
+    pub(super) fn focus_snippet_at(&mut self, pane: usize, column: u16, row: u16) {
+        let tab_index = self.panes[pane].active;
+        let excerpt = self.panes[pane]
+            .tabs
+            .get(tab_index)
+            .and_then(|tab| tab.excerpt.as_deref());
+        let Some(excerpt) = excerpt else {
+            return;
+        };
+        let hit = excerpt
+            .shown
+            .iter()
+            .find(|(_, rect)| super::contains(*rect, column, row))
+            .map(|(index, _)| *index);
+        let Some(index) = hit.filter(|index| *index != excerpt.active) else {
+            return;
+        };
+        if excerpt.snippets[index].loaded.is_some() {
+            self.enter_snippet(pane, tab_index, index, Entry::Keep);
+        }
     }
 
     /// `down` on the last line of a snippet (or `up` on the first) goes to the first line of
@@ -474,6 +503,7 @@ impl Workspace {
         let buffer = &self.documents[document].buffer;
         let lines = lines_of(buffer, &bytes);
         let wanted = match entry {
+            Entry::Keep => return true,
             Entry::Top => Position::new(lines.start, 0),
             Entry::Bottom { column } => Position::new(lines.end - 1, column),
         };

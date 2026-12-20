@@ -73,6 +73,7 @@ impl Workspace {
         if !contains(pane.editor_area, column, row) {
             return Ok(());
         }
+        self.focus_snippet_at(index, column, row);
         self.with_editor_in(index, on_text)
     }
 
@@ -93,6 +94,7 @@ impl Workspace {
         {
             return Ok(false);
         }
+        self.focus_snippet_at(index, column, row);
         self.with_editor_in(index, |editor| editor.mouse_context(column, row))
     }
 
@@ -130,6 +132,7 @@ impl Workspace {
         {
             return Ok(false);
         }
+        self.focus_snippet_at(index, column, row);
         self.with_editor_in(index, |editor| editor.mouse_place_cursor(column, row))
     }
 }

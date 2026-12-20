@@ -8,6 +8,7 @@ use tempfile::TempDir;
 use crate::app::state::AppState;
 use crate::components::editor::{Editor, Motion};
 use crate::components::workspace::{CloseResult, ExcerptItem, Workspace};
+use crate::event::mouse::Clicks;
 use crate::ui::ComponentKind;
 use crate::ui::Render;
 use crate::ui::layout::Placement;
@@ -386,4 +387,21 @@ fn the_wheel_over_a_normal_tab_is_left_to_the_editor() {
     let mut workspace = Workspace::new(Editor::default());
 
     assert!(!workspace.scroll_excerpt_at(5, 5, 1));
+}
+
+#[test]
+fn a_click_in_another_snippet_puts_the_cursor_there() {
+    let dir = folder();
+    let mut workspace = excerpt_of(vec![item(&dir, "a.txt", 0, 2), item(&dir, "b.txt", 3, 3)]);
+    let rows = screen(&mut workspace);
+    let row = row_of(&rows, "b4").unwrap_or_else(|| panic!("{rows:?}"));
+
+    workspace
+        .mouse_press(4, u16::try_from(row).unwrap(), false, Clicks::Single)
+        .unwrap();
+
+    assert_eq!(cursor_in(&workspace), ("b.txt".to_owned(), 4));
+    type_in_cursor(&mut workspace, "X");
+    assert!(text_of(&workspace, &dir.path().join("b.txt")).contains("Xb4"));
+    assert!(text_of(&workspace, &dir.path().join("a.txt")).starts_with("a0"));
 }
