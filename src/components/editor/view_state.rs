@@ -85,6 +85,12 @@ impl ViewState {
         self.scroll = scroll;
     }
 
+    /// Scrolls so that `line` is the first line shown, for a view that shows a part of the
+    /// text (a snippet of an excerpt tab) and so is not scrolled by its cursor.
+    pub(crate) fn show_from(&mut self, line: usize) {
+        self.scroll.top = line;
+    }
+
     /// Lines the text area shows, as of the last layout pass.
     pub(crate) fn viewport_height(&self) -> usize {
         self.viewport_height

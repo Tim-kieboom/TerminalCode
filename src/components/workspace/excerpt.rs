@@ -1,0 +1,675 @@
+//! A tab that shows snippets (line ranges) of several documents, one below the other, each in
+//! a title line of its own. The snippets are the real documents: an edit goes straight into the
+//! document, and undo and redo act on the document the cursor is in.
+//!
+//! The tab keeps `document` and `view` of the snippet the cursor is in, so everything that
+//! works on the active tab (editing, undo, saving, the status bar, the language server) works
+//! on that snippet without knowing about excerpts. The views of the other snippets are parked
+//! in their snippet, and swapped in when the cursor moves there.
+//!
+//! A snippet is kept as the bytes from the start of its first line to the end of its last,
+//! moved along by every edit of its document, so it grows and shrinks with its lines. A
+//! document is opened when its snippet comes into view; until then the snippet has the
+//! height it was listed with.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::PathBuf;
+
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::widgets::Paragraph;
+
+use super::{Document, Tab, Workspace};
+use crate::app::state::{AppState, Focus};
+use crate::buffer::{Buffer, EditInfo, Position};
+use crate::components::editor::render as editor_render;
+use crate::components::editor::{EditorRef, Motion, Scroll, ViewState, display_name};
+use crate::ids::DocumentId;
+use crate::ui::ComponentKind;
+use crate::ui::pane_frame::{BorderStyle, FrameSpec, PaneFrame, Side, Title};
+use crate::ui::theme::Theme;
+
+/// The rows the frame of a snippet takes besides its lines: the top border, which has the title.
+const FRAME_ROWS: u16 = 1;
+
+/// The least room worth drawing a snippet in: its frame and one line.
+const MIN_ROOM: u16 = FRAME_ROWS + 1;
+
+/// One entry of the list an excerpt tab is made from: some lines of a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExcerptItem {
+    pub(crate) path: PathBuf,
+    /// The first line of the snippet, counted from 0.
+    pub(crate) first_line: usize,
+    /// How many lines it has, which is its height until the file is read.
+    pub(crate) lines: usize,
+}
+
+/// The state of an excerpt tab.
+#[derive(Debug)]
+pub(super) struct ExcerptTab {
+    snippets: Vec<Snippet>,
+    /// The snippet the cursor is in; its document and view are the tab's own.
+    active: usize,
+    /// The first snippet drawn: the tab scrolls by whole snippets.
+    first: usize,
+    /// Where the snippets drawn are on screen, as of the last layout pass.
+    shown: Vec<(usize, Rect)>,
+    /// The snippet and place the cursor was at when last looked at.
+    seen: Option<(usize, Position)>,
+    /// Whether the next layout scrolls to the active snippet: the cursor moved since. The
+    /// wheel clears it, so that it can scroll the cursor out of view.
+    follow: bool,
+}
+
+#[derive(Debug)]
+struct Snippet {
+    item: ExcerptItem,
+    /// What was read of the file; `None` until its snippet is in view.
+    loaded: Option<Loaded>,
+    /// Why the file could not be read.
+    failure: Option<String>,
+}
+
+#[derive(Debug)]
+struct Loaded {
+    document: DocumentId,
+    /// From the start of the first line to the end of the last, without its line break.
+    bytes: Range<usize>,
+    /// The view of the snippet while the cursor is in another one; empty while it is the
+    /// active one, whose view is the tab's.
+    view: ViewState,
+}
+
+/// Which way the cursor leaves a snippet.
+#[derive(Debug, Clone, Copy)]
+enum Direction {
+    Forward,
+    Backward,
+}
+
+/// Where the cursor goes when it moves into another snippet.
+#[derive(Debug, Clone, Copy)]
+enum Entry {
+    /// The first line, from the left: `down` came from the snippet above.
+    Top,
+    /// The last line, as far right as `column` allows: `up` came from the snippet below.
+    Bottom { column: usize },
+}
+
+impl ExcerptTab {
+    /// Whether the tab holds a snippet of `document`, and how many.
+    pub(super) fn holds(&self, document: DocumentId) -> usize {
+        self.loaded()
+            .filter(|loaded| loaded.document == document)
+            .count()
+    }
+
+    /// The documents the tab holds a snippet of, each once.
+    pub(super) fn documents(&self) -> Vec<DocumentId> {
+        let mut documents: Vec<DocumentId> = self.loaded().map(|loaded| loaded.document).collect();
+        documents.sort();
+        documents.dedup();
+        documents
+    }
+
+    /// The part of each loaded document the tab shows, for its colors.
+    pub(super) fn byte_ranges(&self) -> impl Iterator<Item = (DocumentId, Range<usize>)> + '_ {
+        self.loaded()
+            .map(|loaded| (loaded.document, loaded.bytes.clone()))
+    }
+
+    /// How many snippets the tab has.
+    pub(super) fn len(&self) -> usize {
+        self.snippets.len()
+    }
+
+    fn loaded(&self) -> impl Iterator<Item = &Loaded> {
+        self.snippets
+            .iter()
+            .filter_map(|snippet| snippet.loaded.as_ref())
+    }
+
+    /// Moves the snippets of `document` along with an edit of it.
+    fn follow(&mut self, document: DocumentId, edits: &[EditInfo]) {
+        for loaded in self.snippets.iter_mut().filter_map(|s| s.loaded.as_mut()) {
+            if loaded.document != document {
+                continue;
+            }
+            for info in edits {
+                loaded.bytes = remap(&loaded.bytes, info);
+            }
+        }
+    }
+
+    /// How many rows the snippet takes: its lines and its frame.
+    fn height(&self, index: usize, documents: &HashMap<DocumentId, Document>) -> u16 {
+        let snippet = &self.snippets[index];
+        let lines = match &snippet.loaded {
+            Some(loaded) => documents.get(&loaded.document).map_or(1, |document| {
+                let range = lines_of(&document.buffer, &loaded.bytes);
+                range.end - range.start
+            }),
+            None => snippet.item.lines.max(1),
+        };
+        u16::try_from(lines)
+            .unwrap_or(u16::MAX)
+            .saturating_add(FRAME_ROWS)
+    }
+
+    /// Which snippets are drawn in `room` rows, with where each starts and its height. The
+    /// first one drawn is moved so that the active snippet is among them.
+    fn plan(&mut self, room: u16, heights: &[u16]) -> Vec<(usize, u16, u16)> {
+        if self.follow {
+            self.first = self.first.min(self.active);
+        }
+        self.first = self.first.min(heights.len().saturating_sub(1));
+        while self.follow && self.first < self.active {
+            let to_active: u32 = heights[self.first..=self.active]
+                .iter()
+                .map(|height| u32::from(*height))
+                .sum();
+            if to_active <= u32::from(room) {
+                break;
+            }
+            self.first += 1;
+        }
+        self.follow = false;
+
+        let mut plan = Vec::new();
+        let mut y = 0;
+        for (index, height) in heights.iter().enumerate().skip(self.first) {
+            let left = room - y;
+            if left < MIN_ROOM {
+                break;
+            }
+            let height = (*height).min(left);
+            plan.push((index, y, height));
+            y += height;
+        }
+        plan
+    }
+
+    /// The view of snippet `index`, which is the tab's own for the active one.
+    fn view_of<'a>(&'a self, index: usize, active_view: &'a ViewState) -> Option<&'a ViewState> {
+        if index == self.active {
+            return Some(active_view);
+        }
+        Some(&self.snippets[index].loaded.as_ref()?.view)
+    }
+}
+
+/// Where the bytes `range` of a text are after `edit`: the start stays before text typed at
+/// it, and the end moves after text typed at it, so typing at either end is inside.
+fn remap(range: &Range<usize>, edit: &EditInfo) -> Range<usize> {
+    let end = &range.end;
+    let end = if *end < edit.start_byte || (*end == edit.start_byte && edit.old_end_byte > *end) {
+        *end
+    } else if *end >= edit.old_end_byte {
+        *end - edit.old_end_byte + edit.new_end_byte
+    } else {
+        edit.new_end_byte
+    };
+    let start = edit.remap_byte(range.start);
+    start..end.max(start)
+}
+
+/// The lines `bytes` of `buffer` are in.
+fn lines_of(buffer: &Buffer, bytes: &Range<usize>) -> Range<usize> {
+    let last = buffer.len_lines().saturating_sub(1);
+    let line_of = |byte: usize| {
+        buffer
+            .byte_to_position(byte.min(buffer.len_bytes()))
+            .map_or(last, |position| position.line)
+            .min(last)
+    };
+    line_of(bytes.start)..line_of(bytes.end) + 1
+}
+
+impl Workspace {
+    /// Opens a tab with a snippet for each of `items`, in the focused pane. The first file is
+    /// read now (the cursor starts in it); the others when they come into view. The reason
+    /// when there is nothing to show or the first file cannot be read.
+    pub(crate) fn open_excerpt(&mut self, items: Vec<ExcerptItem>) -> Result<(), String> {
+        let Some(first) = items.first() else {
+            return Err("there is nothing to show in an excerpt tab".to_owned());
+        };
+        let loaded = self.load_snippet(first)?;
+        let document = loaded.document;
+        let start = lines_of(&self.documents[&document].buffer, &loaded.bytes).start;
+
+        self.reset_confirmations();
+        let mut view = self.snippet_view();
+        view.restore(
+            Position::new(start, 0),
+            Scroll {
+                top: start,
+                ..Scroll::default()
+            },
+        );
+        let mut snippets: Vec<Snippet> = items
+            .into_iter()
+            .map(|item| Snippet {
+                item,
+                loaded: None,
+                failure: None,
+            })
+            .collect();
+        snippets[0].loaded = Some(loaded);
+
+        let mut tab = self.new_tab(document, view);
+        tab.excerpt = Some(Box::new(ExcerptTab {
+            snippets,
+            active: 0,
+            first: 0,
+            shown: Vec::new(),
+            seen: None,
+            follow: true,
+        }));
+        let pane = self.focused_pane_mut();
+        pane.tabs.push(tab);
+        pane.active = pane.tabs.len() - 1;
+        Ok(())
+    }
+
+    /// An empty view for a snippet: no wrapping, since a snippet clips its long lines.
+    fn snippet_view(&self) -> ViewState {
+        let mut view = ViewState::default();
+        view.set_tab_width(self.indent_prefs.size);
+        view.set_wrap(false);
+        view
+    }
+
+    /// Opens the file of `item` (or finds it open) and takes its lines.
+    fn load_snippet(&mut self, item: &ExcerptItem) -> Result<Loaded, String> {
+        let document = match self.document_of_path(&item.path) {
+            Some(document) => document,
+            None => {
+                let buffer = Buffer::open(&item.path)
+                    .map_err(|error| format!("{}: {error}", item.path.display()))?;
+                self.add_document(buffer)
+            }
+        };
+        let buffer = &self.documents[&document].buffer;
+        let last = buffer.len_lines().saturating_sub(1);
+        let first = item.first_line.min(last);
+        let end_line = (first + item.lines.max(1) - 1).min(last);
+        let end_content = buffer.line_content(end_line).map_or(0, |line| line.len());
+        let bytes = buffer.line_start_byte(first)..buffer.line_start_byte(end_line) + end_content;
+        Ok(Loaded {
+            document,
+            bytes,
+            view: self.snippet_view(),
+        })
+    }
+
+    /// Moves the snippets of `document` in every excerpt tab along with an edit of it.
+    pub(super) fn follow_edits_in_excerpts(&mut self, document: DocumentId, edits: &[EditInfo]) {
+        for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+            if let Some(excerpt) = tab.excerpt.as_deref_mut() {
+                excerpt.follow(document, edits);
+            }
+        }
+    }
+
+    /// The wheel over an excerpt tab: scrolls it by `snippets` snippets. Whether the pane
+    /// under the cell has one.
+    pub(crate) fn scroll_excerpt_at(&mut self, column: u16, row: u16, snippets: isize) -> bool {
+        let Some(pane) = self.pane_at(column, row) else {
+            return false;
+        };
+        let active = self.panes[pane].active;
+        let Some(excerpt) = self.panes[pane]
+            .tabs
+            .get_mut(active)
+            .and_then(|tab| tab.excerpt.as_deref_mut())
+        else {
+            return false;
+        };
+        let last = excerpt.len().saturating_sub(1);
+        excerpt.first = excerpt.first.saturating_add_signed(snippets).min(last);
+        excerpt.follow = false;
+        true
+    }
+
+    /// `down` on the last line of a snippet (or `up` on the first) goes to the first line of
+    /// the next snippet (the last line of the one before), not to the next line of the file.
+    /// Whether that was done: when it was not, the motion is made as usual.
+    pub(crate) fn cross_snippet(&mut self, motion: Motion) -> bool {
+        let direction = match motion {
+            Motion::Down => Direction::Forward,
+            Motion::Up => Direction::Backward,
+            _ => return false,
+        };
+        let pane = self.focused_index();
+        let tab_index = self.panes[pane].active;
+        let Some((index, entry)) = self.snippet_beyond(pane, tab_index, direction) else {
+            return false;
+        };
+        self.enter_snippet(pane, tab_index, index, entry)
+    }
+
+    /// The snippet the cursor goes to when it leaves the active one in `direction`, if it is
+    /// on the edge of its snippet that way and there is one.
+    fn snippet_beyond(
+        &self,
+        pane: usize,
+        tab_index: usize,
+        direction: Direction,
+    ) -> Option<(usize, Entry)> {
+        let tab = self.panes[pane].tabs.get(tab_index)?;
+        let excerpt = tab.excerpt.as_deref()?;
+        let loaded = excerpt.snippets[excerpt.active].loaded.as_ref()?;
+        let selections = tab.view.selections();
+        let head = selections.primary().head();
+        if selections.len() > 1 || !selections.primary().is_empty() {
+            return None;
+        }
+        let lines = lines_of(&self.documents[&tab.document].buffer, &loaded.bytes);
+        let (edge, neighbour, entry) = match direction {
+            Direction::Forward => (lines.end - 1, excerpt.active.checked_add(1)?, Entry::Top),
+            Direction::Backward => (
+                lines.start,
+                excerpt.active.checked_sub(1)?,
+                Entry::Bottom {
+                    column: head.column,
+                },
+            ),
+        };
+        (head.line == edge && neighbour < excerpt.len()).then_some((neighbour, entry))
+    }
+
+    /// After an edit or a motion in an excerpt tab: keeps the cursor inside its snippet,
+    /// stopping at the edge when it went out.
+    pub(super) fn keep_in_snippet(&mut self, pane: usize, tab_index: usize) {
+        self.clamp_in_snippet(pane, tab_index);
+        let Some(tab) = self.panes[pane].tabs.get_mut(tab_index) else {
+            return;
+        };
+        let Tab { view, excerpt, .. } = tab;
+        let Some(excerpt) = excerpt.as_deref_mut() else {
+            return;
+        };
+        let now = (excerpt.active, view.selections().primary().head());
+        if excerpt.seen != Some(now) {
+            excerpt.seen = Some(now);
+            excerpt.follow = true;
+        }
+    }
+
+    fn clamp_in_snippet(&mut self, pane: usize, tab_index: usize) {
+        let Some(tab) = self.panes[pane].tabs.get(tab_index) else {
+            return;
+        };
+        let Some(excerpt) = tab.excerpt.as_deref() else {
+            return;
+        };
+        let Some(loaded) = excerpt.snippets[excerpt.active].loaded.as_ref() else {
+            return;
+        };
+        let buffer = &self.documents[&tab.document].buffer;
+        let lines = lines_of(buffer, &loaded.bytes);
+        let head = tab.view.selections().primary().head();
+        if lines.contains(&head.line) {
+            return;
+        }
+
+        let line = head.line.clamp(lines.start, lines.end - 1);
+        let at = buffer.clamp_position(Position::new(line, head.column));
+        let view = &mut self.panes[pane].tabs[tab_index].view;
+        let scroll = view.scroll();
+        view.restore(at, scroll);
+    }
+
+    /// Makes snippet `index` the one the cursor is in, reading its file if that is not done
+    /// yet. Whether it could be done.
+    fn enter_snippet(&mut self, pane: usize, tab_index: usize, index: usize, entry: Entry) -> bool {
+        let item = {
+            let excerpt = self.panes[pane].tabs[tab_index].excerpt.as_deref();
+            let Some(snippet) = excerpt.and_then(|excerpt| excerpt.snippets.get(index)) else {
+                return false;
+            };
+            match snippet.loaded {
+                Some(_) => None,
+                None => Some(snippet.item.clone()),
+            }
+        };
+        if let Some(item) = item {
+            let loaded = self.load_snippet(&item);
+            let Some(excerpt) = self.panes[pane].tabs[tab_index].excerpt.as_deref_mut() else {
+                return false;
+            };
+            match loaded {
+                Ok(loaded) => excerpt.snippets[index].loaded = Some(loaded),
+                Err(reason) => {
+                    excerpt.snippets[index].failure = Some(reason);
+                    return false;
+                }
+            }
+        }
+
+        let tab = &mut self.panes[pane].tabs[tab_index];
+        let Tab {
+            document,
+            view,
+            excerpt,
+            ..
+        } = tab;
+        let Some(excerpt) = excerpt.as_deref_mut() else {
+            return false;
+        };
+        let current = excerpt.active;
+        if let Some(loaded) = excerpt.snippets[current].loaded.as_mut() {
+            loaded.view = std::mem::take(view);
+        }
+        let Some(next) = excerpt.snippets[index].loaded.as_mut() else {
+            return false;
+        };
+        *view = std::mem::take(&mut next.view);
+        *document = next.document;
+        let bytes = next.bytes.clone();
+        excerpt.active = index;
+
+        let buffer = &self.documents[document].buffer;
+        let lines = lines_of(buffer, &bytes);
+        let wanted = match entry {
+            Entry::Top => Position::new(lines.start, 0),
+            Entry::Bottom { column } => Position::new(lines.end - 1, column),
+        };
+        let at = buffer.clamp_position(wanted);
+        let scroll = view.scroll();
+        view.restore(at, scroll);
+        true
+    }
+
+    /// Reads the files of the snippets in view, works out where each is on screen and tells
+    /// its view where its text goes. Whether the tab in front of pane `index` is an excerpt tab.
+    pub(super) fn layout_excerpt(&mut self, index: usize) -> bool {
+        let (outer, bare) = frames();
+        let Some(tab) = self.panes[index].tabs.get(self.panes[index].active) else {
+            return false;
+        };
+        if tab.excerpt.is_none() {
+            return false;
+        }
+        let active_tab = self.panes[index].active;
+        self.keep_in_snippet(index, active_tab);
+
+        let area = self.panes[index].editor_area;
+        let documents = &self.documents;
+        let tab = &mut self.panes[index].tabs[active_tab];
+        let Some(excerpt) = tab.excerpt.as_deref_mut() else {
+            return false;
+        };
+        let heights: Vec<u16> = (0..excerpt.len())
+            .map(|snippet| excerpt.height(snippet, documents))
+            .collect();
+        let plan = excerpt.plan(area.height, &heights);
+
+        let unread: Vec<(usize, ExcerptItem)> = plan
+            .iter()
+            .filter(|(snippet, ..)| {
+                let snippet = &excerpt.snippets[*snippet];
+                snippet.loaded.is_none() && snippet.failure.is_none()
+            })
+            .map(|(snippet, ..)| (*snippet, excerpt.snippets[*snippet].item.clone()))
+            .collect();
+        for (snippet, item) in unread {
+            let loaded = self.load_snippet(&item);
+            let Some(excerpt) = self.panes[index].tabs[active_tab].excerpt.as_deref_mut() else {
+                return false;
+            };
+            match loaded {
+                Ok(loaded) => excerpt.snippets[snippet].loaded = Some(loaded),
+                Err(reason) => excerpt.snippets[snippet].failure = Some(reason),
+            }
+        }
+
+        let documents = &self.documents;
+        let Tab { view, excerpt, .. } = &mut self.panes[index].tabs[active_tab];
+        let Some(excerpt) = excerpt.as_deref_mut() else {
+            return false;
+        };
+        let active = excerpt.active;
+        excerpt.shown.clear();
+        for (snippet, y, height) in plan {
+            let rect = Rect {
+                y: area.y + y,
+                height,
+                ..area
+            };
+            excerpt.shown.push((snippet, rect));
+            let Some(loaded) = excerpt.snippets[snippet].loaded.as_mut() else {
+                continue;
+            };
+            let buffer = &documents[&loaded.document].buffer;
+            let view = match snippet == active {
+                true => &mut *view,
+                false => &mut loaded.view,
+            };
+            view.show_from(lines_of(buffer, &loaded.bytes).start);
+            editor_render::prepare(buffer, view, outer.inner(rect), &bare);
+        }
+        true
+    }
+
+    /// Draws the snippets of the excerpt tab `tab` in the area of its pane.
+    pub(super) fn draw_excerpt(
+        &self,
+        frame: &mut Frame,
+        state: &AppState,
+        tab: &Tab,
+        focused: bool,
+    ) {
+        let Some(excerpt) = tab.excerpt.as_deref() else {
+            return;
+        };
+        let theme = state.theme();
+        let (outer, bare) = frames();
+        for (index, rect) in &excerpt.shown {
+            let snippet = &excerpt.snippets[*index];
+            let is_active = *index == excerpt.active;
+            let Some(loaded) = &snippet.loaded else {
+                draw_unread(frame, theme, snippet, *rect, &outer);
+                continue;
+            };
+            let document = &self.documents[&loaded.document];
+            let Some(view) = excerpt.view_of(*index, &tab.view) else {
+                continue;
+            };
+            let lines = lines_of(&document.buffer, &loaded.bytes);
+            let title = format!(
+                "{} ({}-{})",
+                display_name(&document.buffer),
+                lines.start + 1,
+                lines.end
+            );
+            let here = focused && is_active;
+            let block = outer.block(theme, Some(&title), here);
+            frame.render_widget(block, *rect);
+            let shown_breakpoints = state.breakpoints().shown(loaded.document);
+            let content = editor_render::Content {
+                editor: EditorRef::new(&document.buffer, view),
+                syntax: document.syntax.spans(),
+                focused: here,
+                live: here && state.has_keyboard(Focus::Editor) && !state.find_focused(),
+                find: state.find().filter(|_| here),
+                diagnostics: state.diagnostics().of(loaded.document),
+                git: &document.git,
+                action_line: state.action_mark_in(loaded.document),
+                breakpoints: &shown_breakpoints,
+                stop_line: state.debug().stop_line(document.buffer.path()),
+                title: None,
+                cursor: true,
+            };
+            editor_render::draw(frame, theme, content, outer.inner(*rect), &bare);
+        }
+    }
+}
+
+/// What a snippet shows before its file is read, or when it cannot be.
+fn draw_unread(
+    frame: &mut Frame,
+    theme: &Theme,
+    snippet: &Snippet,
+    area: Rect,
+    pane_frame: &PaneFrame,
+) {
+    let title = snippet.item.path.display().to_string();
+    let block = pane_frame.block(theme, pane_frame.title_text(&title), false);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let text = match &snippet.failure {
+        Some(reason) => format!(" {reason}"),
+        None => " ...".to_owned(),
+    };
+    frame.render_widget(
+        Paragraph::new(text).style(theme.style("tab.inactive")),
+        inner,
+    );
+}
+
+impl Tab {
+    /// How many of the tab's views are of `document`.
+    pub(super) fn holds(&self, document: DocumentId) -> usize {
+        match self.excerpt.as_deref() {
+            Some(excerpt) => excerpt.holds(document),
+            None => usize::from(self.document == document),
+        }
+    }
+
+    /// The documents the tab has a view of, each once.
+    pub(super) fn documents(&self) -> Vec<DocumentId> {
+        match self.excerpt.as_deref() {
+            Some(excerpt) => excerpt.documents(),
+            None => vec![self.document],
+        }
+    }
+}
+
+/// The frame of a snippet, which it has whatever the layout says of the editor's own, so
+/// that where a snippet ends and the next begins can be seen; and the bare frame the editor is
+/// drawn with inside it.
+fn frames() -> (PaneFrame, PaneFrame) {
+    let framed = FrameSpec {
+        sides: Some(vec![Side::Top]),
+        border: Some(BorderStyle::Plain),
+        title: Some(Title::Name),
+        ..FrameSpec::default()
+    };
+    let bare = FrameSpec {
+        sides: Some(Vec::new()),
+        title: Some(Title::Hidden),
+        ..FrameSpec::default()
+    };
+    (
+        PaneFrame::resolve(&framed, &ComponentKind::Editor),
+        PaneFrame::resolve(&bare, &ComponentKind::Editor),
+    )
+}
+
+/// What the title of an excerpt tab says.
+pub(super) fn excerpt_title(excerpt: &ExcerptTab) -> String {
+    format!("Excerpts ({})", excerpt.len())
+}

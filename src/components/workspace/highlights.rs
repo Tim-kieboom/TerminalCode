@@ -26,6 +26,12 @@ impl Workspace {
             let Some(tab) = pane.tabs.get(pane.active) else {
                 continue;
             };
+            if let Some(excerpt) = tab.excerpt.as_deref() {
+                for (document, range) in excerpt.byte_ranges() {
+                    wanted.entry(document).or_default().push(range);
+                }
+                continue;
+            }
             let buffer = &self.documents[&tab.document].buffer;
             let height = tab.view.viewport_height();
             let top = tab.view.scroll().top;

@@ -202,7 +202,7 @@ impl Workspace {
             .panes
             .iter()
             .flat_map(|pane| &pane.tabs)
-            .find(|tab| tab.document == document && tab.diff.is_none())
+            .find(|tab| tab.document == document && tab.diff.is_none() && tab.excerpt.is_none())
             .map(|tab| tab.view.duplicate())
             .unwrap_or_default();
         let key = u64::from(self.take_id());

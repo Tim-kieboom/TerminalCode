@@ -77,6 +77,13 @@ impl Render<AppState> for Workspace {
                 continue;
             };
 
+            if tab.excerpt.is_some() {
+                self.draw_excerpt(frame, state, tab, focused);
+                if let Some(find) = state.find().filter(|_| focused) {
+                    find.render(frame, theme, pane.find_bar, state.find_focused());
+                }
+                continue;
+            }
             let document = &self.documents[&tab.document];
             let mut editor_area = pane.editor_area;
             if let Some(side) = tab.diff_side() {
@@ -139,6 +146,9 @@ impl Workspace {
         let document = tab.document;
         let doc = &self.documents[&document];
         let read_only = if doc.read_only { " [read-only]" } else { "" };
+        if let Some(excerpt) = tab.excerpt.as_deref() {
+            return super::excerpt::excerpt_title(excerpt);
+        }
         let diff = if tab.diff.is_some() { " (diff)" } else { "" };
         format!(
             "{}{diff}{read_only}{}",
@@ -193,7 +203,7 @@ impl Workspace {
         pane.overflow = (bar.before, bar.after);
         pane.hidden = (bar.hidden_before, bar.hidden_after);
 
-        if self.layout_diff(index, frame) {
+        if self.layout_diff(index, frame) || self.layout_excerpt(index) {
             return;
         }
         let pane = &mut self.panes[index];

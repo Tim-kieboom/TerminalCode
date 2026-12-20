@@ -29,6 +29,7 @@ use bulk::ClosedTab;
 pub(crate) use bulk::{CloseMany, CloseScope, SaveAll};
 pub(crate) use diff::{ChangeJump, too_large};
 pub(crate) use disk::{DiskEvent, LspDocument, SaveOutcome};
+pub(crate) use excerpt::ExcerptItem;
 pub(crate) use panes::neighbor_score;
 pub(crate) use recovery::Opened;
 pub(crate) use tree::Divider;
@@ -39,6 +40,7 @@ mod diff;
 mod disk;
 mod documents;
 mod editing;
+mod excerpt;
 mod git_lines;
 mod highlights;
 mod mouse;
@@ -104,6 +106,9 @@ struct Tab {
     /// Set when the tab shows the file next to the file as it is in `HEAD`: the left side.
     /// `document` and `view` are the right side then.
     diff: Option<Box<diff::DiffTab>>,
+    /// Set when the tab shows snippets of several documents (see [`excerpt`]): `document` and
+    /// `view` are those of the snippet the cursor is in.
+    excerpt: Option<Box<excerpt::ExcerptTab>>,
 }
 
 #[derive(Debug)]

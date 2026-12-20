@@ -131,26 +131,33 @@ impl Workspace {
         let Some(tab) = self.panes[index].tabs.get(tab_index) else {
             return CloseResult::Closed;
         };
-        let (tab_id, document) = (tab.id, tab.document);
-
-        let shared = self.views_of(document) > 1;
-        let doc = &self.documents[&document];
-        if doc.buffer.is_dirty() && !shared && self.confirm_close != Some(tab_id) {
+        let tab_id = tab.id;
+        if let Some(name) = self.unsaved_only_here(tab)
+            && self.confirm_close != Some(tab_id)
+        {
             self.confirm_close = Some(tab_id);
-            return CloseResult::Unsaved(display_name(&doc.buffer));
+            return CloseResult::Unsaved(name);
         }
 
         self.close_remembering(index, tab_index);
         CloseResult::Closed
     }
 
-    /// Removes a tab without asking. The document goes with its last view.
+    /// The name of a document with unsaved changes that only `tab` has a view of, which closing
+    /// the tab would lose.
+    fn unsaved_only_here(&self, tab: &Tab) -> Option<String> {
+        tab.documents().into_iter().find_map(|document| {
+            let buffer = &self.documents[&document].buffer;
+            let only_here = self.views_of(document) == tab.holds(document);
+            (buffer.is_dirty() && only_here).then(|| display_name(buffer))
+        })
+    }
+
+    /// Removes a tab without asking. A document goes with its last view.
     pub(super) fn remove_tab(&mut self, index: usize, tab_index: usize) {
-        let Some(tab) = self.panes[index].tabs.get(tab_index) else {
+        if self.panes[index].tabs.get(tab_index).is_none() {
             return;
-        };
-        let document = tab.document;
-        let shared = self.views_of(document) > 1;
+        }
         self.reset_confirmations();
         let pane = &mut self.panes[index];
         let removed = pane.tabs.remove(tab_index);
@@ -163,9 +170,12 @@ impl Workspace {
         } else {
             pane.active.min(pane.tabs.len().saturating_sub(1))
         };
-        if !shared {
-            if let Some(removed) = self.documents.remove(&document) {
-                self.forgotten.push(removed.syntax.key());
+        for document in removed.documents() {
+            if self.views_of(document) > 0 {
+                continue;
+            }
+            if let Some(gone) = self.documents.remove(&document) {
+                self.forgotten.push(gone.syntax.key());
             }
             self.docs_version += 1;
         }
@@ -215,6 +225,7 @@ impl Workspace {
             view,
             pinned: false,
             diff: None,
+            excerpt: None,
         }
     }
 
@@ -222,8 +233,8 @@ impl Workspace {
         self.panes
             .iter()
             .flat_map(|pane| &pane.tabs)
-            .filter(|tab| tab.document == document)
-            .count()
+            .map(|tab| tab.holds(document))
+            .sum()
     }
 
     pub(super) fn step_tab(&mut self, delta: isize) {

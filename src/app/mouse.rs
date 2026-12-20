@@ -351,6 +351,8 @@ impl App {
                 workspace.with_editor_at(column, row, |editor| editor.scroll_columns(1));
                 Ok(())
             }
+            MouseEventKind::ScrollUp if workspace.scroll_excerpt_at(column, row, -1) => Ok(()),
+            MouseEventKind::ScrollDown if workspace.scroll_excerpt_at(column, row, 1) => Ok(()),
             MouseEventKind::ScrollUp => {
                 workspace.with_editor_at(column, row, |editor| editor.scroll_lines(-1));
                 Ok(())

@@ -171,11 +171,9 @@ impl Workspace {
         let order =
             std::iter::once(focused).chain((0..self.panes.len()).filter(|&index| index != focused));
         for index in order {
-            let Some(tab) = self.panes[index]
-                .tabs
-                .iter()
-                .position(|tab| tab.document == document && tab.diff.is_none())
-            else {
+            let Some(tab) = self.panes[index].tabs.iter().position(|tab| {
+                tab.document == document && tab.diff.is_none() && tab.excerpt.is_none()
+            }) else {
                 continue;
             };
             self.focused = self.panes[index].id;
@@ -283,7 +281,8 @@ impl Workspace {
         self.wrap = on;
         self.empty.1.set_wrap(on);
         for tab in self.panes.iter_mut().flat_map(|pane| pane.tabs.iter_mut()) {
-            tab.view.set_wrap(on);
+            // A snippet never wraps: it clips its long lines.
+            tab.view.set_wrap(on && tab.excerpt.is_none());
         }
     }
 

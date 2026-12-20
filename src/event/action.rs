@@ -272,6 +272,9 @@ pub(crate) enum Action {
     OpenLaunchFile,
     /// Shows the file of the active tab next to the file as it is in `HEAD`, in a tab of its own.
     GitOpenDiff,
+    /// Opens a tab with the first lines of each open file, one snippet each: the excerpt tab
+    /// with a list made by hand, until the diff and error views make real ones.
+    ExcerptOpenDemo,
     /// Moves the cursor to the next change (or the one before): in a diff tab the changes against
     /// `HEAD`, else the lines with a bar in the gutter. Goes round after the last.
     #[serde(alias = "diff_next_change")]
@@ -539,6 +542,7 @@ impl Action {
             Self::ChooseRun => "Run: Choose Configuration...",
             Self::OpenLaunchFile => "Run: Open Launch File",
             Self::GitOpenDiff => "Git: Open Diff",
+            Self::ExcerptOpenDemo => "Excerpt: Open Demo",
             Self::NextChange => "Git: Next Change",
             Self::PreviousChange => "Git: Previous Change",
             Self::Debug => "Debug: Start",
@@ -712,6 +716,7 @@ impl Action {
             Self::ChooseRun,
             Self::OpenLaunchFile,
             Self::GitOpenDiff,
+            Self::ExcerptOpenDemo,
             Self::NextChange,
             Self::PreviousChange,
             Self::Debug,

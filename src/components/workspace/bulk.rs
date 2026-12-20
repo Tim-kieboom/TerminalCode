@@ -137,7 +137,8 @@ impl Workspace {
     /// Removes a tab without asking, and remembers it for reopening when it was
     /// the last view of a file.
     pub(super) fn close_remembering(&mut self, pane: usize, tab_index: usize) {
-        if let Some(tab) = self.panes[pane].tabs.get(tab_index) {
+        let remembered = self.panes[pane].tabs.get(tab_index);
+        if let Some(tab) = remembered.filter(|tab| tab.excerpt.is_none()) {
             let shared = self.views_of(tab.document) > 1;
             let buffer = &self.documents[&tab.document].buffer;
             if let (false, Some(path)) = (shared, buffer.path()) {

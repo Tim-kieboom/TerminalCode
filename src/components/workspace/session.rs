@@ -63,6 +63,7 @@ impl Workspace {
             return false;
         };
         tab.diff.is_none()
+            && tab.excerpt.is_none()
             && doc.buffer.path().is_none()
             && !doc.buffer.is_dirty()
             && doc.buffer.len_bytes() == 0
@@ -112,7 +113,7 @@ impl Workspace {
     }
 
     fn tab_session(&self, tab: &Tab) -> Option<TabSession> {
-        if tab.diff.is_some() {
+        if tab.diff.is_some() || tab.excerpt.is_some() {
             return None;
         }
         let path = self.documents.get(&tab.document)?.buffer.path()?;

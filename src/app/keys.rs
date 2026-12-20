@@ -449,7 +449,11 @@ impl App {
             Action::Cut => self.cut()?,
             Action::Paste => self.paste()?,
             Action::ToggleMouse => self.toggle_mouse(),
-            Action::Move(motion) => self.state.edit(|editor| editor.move_cursor(motion))?,
+            Action::Move(motion) => {
+                if !self.state.workspace_mut().cross_snippet(motion) {
+                    self.state.edit(|editor| editor.move_cursor(motion))?;
+                }
+            }
             Action::Select(motion) => self.state.edit(|editor| editor.select(motion))?,
             Action::NewFile => self.state.workspace_mut().new_file(),
             Action::CloseTab => self.close_tab(),
@@ -465,6 +469,7 @@ impl App {
             Action::ChooseRun => self.choose_run(),
             Action::OpenLaunchFile => self.open_launch_file(),
             Action::GitOpenDiff => self.open_diff_of_active(),
+            Action::ExcerptOpenDemo => self.open_excerpt_demo(),
             Action::NextChange => self.jump_to_change(true),
             Action::PreviousChange => self.jump_to_change(false),
             Action::Debug => self.debug_start(),

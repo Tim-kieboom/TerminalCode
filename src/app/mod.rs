@@ -39,6 +39,7 @@ mod diagnostics;
 mod dividers;
 mod editing;
 mod errors_view;
+mod excerpt;
 mod formatting;
 mod git;
 mod git_diff;

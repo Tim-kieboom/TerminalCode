@@ -110,7 +110,9 @@ impl Workspace {
         }
         if !log.is_empty() {
             doc.last_editor = Some(view_id);
+            self.follow_edits_in_excerpts(document, &log);
         }
+        self.keep_in_snippet(pane, tab_index);
         result
     }
 
