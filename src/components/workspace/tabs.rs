@@ -164,6 +164,9 @@ impl Workspace {
         if let Some(diff) = removed.diff.as_deref() {
             self.forgotten.push(diff.key());
         }
+        if let Some(excerpt) = removed.excerpt.as_deref() {
+            self.forgotten.extend(excerpt.base_keys());
+        }
         let pane = &mut self.panes[index];
         pane.active = if tab_index < pane.active {
             pane.active - 1

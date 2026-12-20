@@ -1,4 +1,5 @@
 mod bulk_tests;
+mod changes_tests;
 mod diff_tests;
 mod excerpt_tests;
 mod follow_tests;

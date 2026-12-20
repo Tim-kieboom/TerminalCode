@@ -72,6 +72,7 @@ impl Group {
             first_line: self.first,
             lines: self.last - self.first + 1,
             note: Some(note_of(&self.problems)),
+            ..ExcerptItem::default()
         }
     }
 }

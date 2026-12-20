@@ -70,6 +70,11 @@ pub(crate) enum Event {
         reply: Option<(Box<str>, u64)>,
         result: Result<crate::git::HeadText, crate::git::GitError>,
     },
+    /// Every file changed against `HEAD`, compared with it (the changes view, see
+    /// `app/git_changes.rs`).
+    GitChanges {
+        files: Vec<crate::git::changes::ChangedFile>,
+    },
     /// The index was fetched or an install moved on (see the plugin manager).
     PluginJob(crate::plugins::install::JobEvent),
     /// A save as root is over: it worked, or why not.

@@ -49,6 +49,7 @@ impl Workspace {
             }
         }
         errors.extend(self.refresh_diff_highlights(worker));
+        errors.extend(self.refresh_old_side_highlights(worker));
         errors
     }
 
@@ -59,6 +60,7 @@ impl Workspace {
             document.syntax.start_over();
         }
         self.restart_diff_highlights();
+        self.restart_old_side_highlights();
     }
 
     /// How the focused document's text has been parsed so far.
@@ -75,6 +77,8 @@ impl Workspace {
         self.documents
             .values()
             .any(|document| document.syntax.is_waiting())
+            || self.old_side_is_waiting()
+            || self.diff_is_waiting()
     }
 
     /// Takes what the syntax worker found. Returns whether the screen has to

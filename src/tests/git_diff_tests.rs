@@ -38,20 +38,22 @@ fn git(dir: &Path, args: &[&str]) {
 /// A repository with `a.txt` committed as `committed`, and `a.txt` open in the editor as it
 /// is on disk now, `working`.
 fn rig(committed: &str, working: &str) -> Rig {
+    rig_of("a.txt", committed, working)
+}
+
+/// [`rig`] for a file with another name, so that its language is another.
+fn rig_of(name: &str, committed: &str, working: &str) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     git(root, &["init", "-q", "-b", "main"]);
-    std::fs::write(root.join("a.txt"), committed).unwrap();
-    git(root, &["add", "a.txt"]);
+    std::fs::write(root.join(name), committed).unwrap();
+    git(root, &["add", name]);
     git(root, &["commit", "-q", "-m", "first"]);
-    std::fs::write(root.join("a.txt"), working).unwrap();
+    std::fs::write(root.join(name), working).unwrap();
 
     let mut state = AppState::default();
     state.open_project(root).unwrap();
-    state
-        .workspace_mut()
-        .open_path(&root.join("a.txt"))
-        .unwrap();
+    state.workspace_mut().open_path(&root.join(name)).unwrap();
     let (tx, events) = mpsc::channel(1024);
     let mut rig = Rig {
         app: App::new(state).with_events(tx),
@@ -356,4 +358,181 @@ fn a_diff_a_plugin_asks_for_keeps_the_keyboard_where_it_is() {
         Focus::Explorer,
         "a plugin's list goes on to the next file"
     );
+}
+
+// --- the changes view ---
+
+impl Rig {
+    /// Draws and takes the worker's answers until it owes none.
+    fn draw_colored(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let app = &mut self.app;
+            self.terminal
+                .draw(|frame| prepare_and_render(frame, app.state_mut()))
+                .unwrap();
+            if !self.app.state().workspace().highlights_pending() {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the syntax worker never answered"
+            );
+            match self.events.try_recv() {
+                Ok(event) => self.app.handle_event(event),
+                Err(_) => std::thread::sleep(Duration::from_millis(2)),
+            }
+        }
+    }
+
+    fn open_changes(&mut self) {
+        self.app.run_action(Action::GitOpenChanges);
+        self.pump_until("the comparison", |event| {
+            matches!(event, Event::GitChanges { .. })
+        });
+    }
+}
+
+#[test]
+fn open_changes_shows_the_old_line_on_the_left_in_the_row_of_the_new_one() {
+    let mut rig = rig("one\ntwo\nthree\n", "one\nTWO\nthree\n");
+
+    rig.open_changes();
+
+    let screen = rig.screen();
+    assert!(screen.contains("Changes (2)"), "{screen}");
+    let row = screen
+        .lines()
+        .find(|row| row.contains("two") && row.contains("TWO"))
+        .unwrap_or_else(|| panic!("{screen}"));
+    assert!(row.find("two") < row.find("TWO"), "{screen}");
+}
+
+#[test]
+fn the_split_can_be_turned_off_for_the_old_lines_in_red_above_the_new_ones() {
+    let mut rig = rig("one\ntwo\nthree\n", "one\nTWO\nthree\n");
+    rig.open_changes();
+
+    rig.app.run_action(Action::ExcerptToggleSplit);
+
+    let screen = rig.screen();
+    let old = screen
+        .lines()
+        .position(|row| row.contains(" - two"))
+        .unwrap();
+    let new = screen.lines().position(|row| row.contains("TWO")).unwrap();
+    assert_eq!(new, old + 1, "{screen}");
+}
+
+#[test]
+fn open_changes_compares_the_text_in_the_editor_not_the_one_on_the_disk() {
+    let mut rig = rig("one\ntwo\n", "one\ntwo\n");
+    rig.app
+        .state_mut()
+        .edit(|editor| editor.insert_text("typed ").unwrap());
+
+    rig.open_changes();
+
+    let screen = rig.screen();
+    let row = screen
+        .lines()
+        .find(|row| row.contains("typed one"))
+        .unwrap_or_else(|| panic!("{screen}"));
+    assert!(row.contains("1 one"), "{screen}");
+}
+
+#[test]
+fn reverting_a_hunk_puts_the_old_line_back_and_the_list_is_made_again() {
+    let mut rig = rig("one\ntwo\nthree\n", "one\nTWO\nthree\n");
+    rig.open_changes();
+    rig.app
+        .state_mut()
+        .workspace_mut()
+        .cross_snippet(crate::components::editor::Motion::Down);
+
+    rig.app.run_action(Action::ExcerptRevertHunk);
+    rig.pump_until("the list again", |event| {
+        matches!(event, Event::GitChanges { .. })
+    });
+
+    let workspace = rig.app.state().workspace();
+    let document = workspace.active_document_id().unwrap();
+    let text = workspace.document_info(document).unwrap().2.text();
+    assert_eq!(text, "one\ntwo\nthree\n");
+    assert!(
+        rig.said()
+            .iter()
+            .any(|text| text.contains("no changes against HEAD")),
+        "{:?}",
+        rig.said()
+    );
+}
+
+#[test]
+fn open_changes_without_changes_says_so_and_opens_nothing() {
+    let mut rig = rig("one\n", "one\n");
+
+    rig.open_changes();
+
+    assert!(
+        rig.said()
+            .iter()
+            .any(|text| text.contains("no changes against HEAD")),
+        "{:?}",
+        rig.said()
+    );
+    assert!(!rig.screen().contains("Changes ("));
+}
+
+#[test]
+fn a_second_open_changes_makes_the_list_of_the_tab_there_is_again() {
+    let mut rig = rig("one\ntwo\n", "one\nTWO\n");
+    rig.open_changes();
+    std::fs::write(rig.root().join("b.txt"), "new\n").unwrap();
+    rig.app.git_changed();
+    rig.refresh_git();
+
+    rig.open_changes();
+
+    let screen = rig.screen();
+    assert!(screen.contains("Changes (3)"), "{screen}");
+    assert_eq!(screen.matches("Changes (").count(), 1, "{screen}");
+}
+
+#[test]
+fn both_sides_of_the_changes_view_are_colored() {
+    use super::highlight_tests::{KEYWORD, color_of};
+    let mut rig = rig_of(
+        "a.rs",
+        "fn old() {}\nfn keep() {}\n",
+        "fn new() {}\nfn keep() {}\n",
+    );
+    rig.open_changes();
+
+    rig.draw_colored();
+
+    // The old text is on the left, the document on the right.
+    assert_eq!(color_of(&rig.terminal, "fn old"), Some(KEYWORD));
+    assert_eq!(color_of(&rig.terminal, "fn new"), Some(KEYWORD));
+}
+
+#[test]
+fn the_old_side_of_a_diff_is_colored_where_the_view_is_scrolled_to() {
+    use super::highlight_tests::{KEYWORD, color_of};
+    let lines = |last: &str| -> String {
+        (0..99)
+            .map(|line| format!("fn f{line}() {{}}\n"))
+            .chain([format!("fn {last}() {{}}\n")])
+            .collect()
+    };
+    let mut rig = rig_of("a.rs", &lines("f99"), &lines("g99"));
+    // The cursor is on the last line, so that the view is scrolled down to it.
+    rig.app
+        .state_mut()
+        .edit(|editor| editor.go_to(crate::buffer::Position::new(99, 0)));
+    rig.open_diff();
+
+    rig.draw_colored();
+
+    assert_eq!(color_of(&rig.terminal, "fn f99"), Some(KEYWORD));
 }

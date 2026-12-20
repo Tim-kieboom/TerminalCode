@@ -54,6 +54,10 @@ impl App {
         let items = match self.state.workspace().excerpt_source() {
             Some(ExcerptSource::Demo) => self.demo_items(),
             Some(ExcerptSource::Errors) => self.error_items(),
+            Some(ExcerptSource::Changes) => {
+                self.ask_changes();
+                return;
+            }
             None => {
                 self.state.notify("this is not an excerpt tab");
                 return;
@@ -84,6 +88,7 @@ impl App {
                 first_line: 0,
                 lines: DEMO_LINES,
                 note: None,
+                ..ExcerptItem::default()
             })
             .collect()
     }

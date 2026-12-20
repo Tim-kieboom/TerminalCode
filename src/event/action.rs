@@ -281,6 +281,12 @@ pub(crate) enum Action {
     ExcerptRefresh,
     /// Shows the whole file of the snippet the cursor is in, in an ordinary tab.
     ExcerptOpenFile,
+    /// Opens the changes view: every file changed against `HEAD`, as snippets.
+    GitOpenChanges,
+    /// Puts back the old lines of the change the cursor is at, in the changes view.
+    ExcerptRevertHunk,
+    /// Draws the snippets of the excerpt tab in front with the old text on the left, or not.
+    ExcerptToggleSplit,
     /// Moves the cursor to the next change (or the one before): in a diff tab the changes against
     /// `HEAD`, else the lines with a bar in the gutter. Goes round after the last.
     #[serde(alias = "diff_next_change")]
@@ -552,6 +558,9 @@ impl Action {
             Self::ExcerptOpenErrors => "Excerpt: Open Errors",
             Self::ExcerptRefresh => "Excerpt: Refresh",
             Self::ExcerptOpenFile => "Excerpt: Open File",
+            Self::GitOpenChanges => "Git: Open Changes",
+            Self::ExcerptRevertHunk => "Excerpt: Revert Hunk",
+            Self::ExcerptToggleSplit => "Excerpt: Toggle Split View",
             Self::NextChange => "Git: Next Change",
             Self::PreviousChange => "Git: Previous Change",
             Self::Debug => "Debug: Start",
@@ -729,6 +738,9 @@ impl Action {
             Self::ExcerptOpenErrors,
             Self::ExcerptRefresh,
             Self::ExcerptOpenFile,
+            Self::GitOpenChanges,
+            Self::ExcerptRevertHunk,
+            Self::ExcerptToggleSplit,
             Self::NextChange,
             Self::PreviousChange,
             Self::Debug,

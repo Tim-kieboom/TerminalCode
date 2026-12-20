@@ -132,7 +132,11 @@ impl DiffTab {
     /// Asks the syntax worker for the colors of the part of the left text in view.
     fn update_syntax(&mut self, worker: &SyntaxWorker) -> Option<String> {
         let height = self.view.viewport_height();
-        let top = self.view.scroll().top;
+        // The old side is laid out by rows of the alignment, not scrolled: its top line is the
+        // one in the row the new side starts at.
+        let top = self
+            .alignment
+            .nearest_line(Side::Old, self.view.aligned_start().unwrap_or(0));
         let first = self.base.line_start_byte(top.saturating_sub(height));
         let last = self.base.line_start_byte(top + 2 * height);
         self.syntax.update(&self.base, &[first..last], worker);
@@ -384,6 +388,16 @@ impl Workspace {
         errors
     }
 
+    /// Whether the colors of the old side of a diff tab are still to come.
+    #[cfg(test)]
+    pub(super) fn diff_is_waiting(&self) -> bool {
+        self.panes
+            .iter()
+            .flat_map(|pane| &pane.tabs)
+            .filter_map(|tab| tab.diff.as_deref())
+            .any(|diff| diff.syntax.is_waiting())
+    }
+
     /// Hands the colors the worker made to the old side of a diff, when they are for it.
     pub(super) fn accept_diff_highlights(&mut self, output: crate::syntax::Output) -> Option<bool> {
         let diff = self
@@ -391,8 +405,11 @@ impl Workspace {
             .iter_mut()
             .flat_map(|pane| &mut pane.tabs)
             .filter_map(|tab| tab.diff.as_deref_mut())
-            .find(|diff| diff.syntax.key() == output.key)?;
-        Some(diff.syntax.accept(output))
+            .find(|diff| diff.syntax.key() == output.key);
+        match diff {
+            Some(diff) => Some(diff.syntax.accept(output)),
+            None => self.accept_old_side_highlights(output),
+        }
     }
 
     /// Has every old side ask the worker for its colors again.

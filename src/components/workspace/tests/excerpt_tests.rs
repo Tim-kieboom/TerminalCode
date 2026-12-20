@@ -33,6 +33,7 @@ fn item(dir: &TempDir, name: &str, first_line: usize, lines: usize) -> ExcerptIt
         first_line,
         lines,
         note: None,
+        ..ExcerptItem::default()
     }
 }
 

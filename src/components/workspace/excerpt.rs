@@ -15,17 +15,22 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::widgets::Paragraph;
 
+mod revert;
+mod split;
+
 use super::{Document, Tab, Workspace};
 use crate::app::state::{AppState, Focus};
 use crate::buffer::{Buffer, EditInfo, Position};
 use crate::components::editor::render as editor_render;
 use crate::components::editor::{EditorRef, Motion, Scroll, ViewState, display_name};
+use crate::git::Side as DiffSide;
 use crate::ids::DocumentId;
 use crate::ui::ComponentKind;
 use crate::ui::pane_frame::{BorderStyle, FrameSpec, PaneFrame, Side, Title};
@@ -54,7 +59,7 @@ pub(crate) struct Dropped {
 }
 
 /// One entry of the list an excerpt tab is made from: some lines of a file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ExcerptItem {
     pub(crate) path: PathBuf,
     /// The first line of the snippet, counted from 0.
@@ -64,6 +69,28 @@ pub(crate) struct ExcerptItem {
     /// What its title line says besides the file and the lines (the problem, for the error
     /// view).
     pub(crate) note: Option<String>,
+    /// Lines of the old text that are gone, drawn in red under the title line, above the first
+    /// line of the snippet. They are not in the document: the cursor never stops on them.
+    pub(crate) above: Vec<String>,
+    /// The changes the snippet shows, for reverting one (the changes view).
+    pub(crate) changes: Vec<LineChange>,
+    /// The text of the file in `HEAD`, for the split view's old side (an empty text for a file
+    /// that is all new).
+    pub(crate) base: Option<Arc<str>>,
+    /// The file is gone from the disk: the snippet is `above` alone, there is no document and
+    /// the cursor never goes there.
+    pub(crate) deleted: bool,
+}
+
+/// A stretch of the lines of a snippet that replaced lines of the old text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LineChange {
+    /// Where its first line is, counted from the first line of the snippet.
+    pub(crate) offset: usize,
+    /// The lines it replaced (the red lines).
+    pub(crate) old: Vec<String>,
+    /// The lines it is made of, as they were when the list was made.
+    pub(crate) new: Vec<String>,
 }
 
 /// What an excerpt tab was made from, which is how it is made again on a refresh.
@@ -73,6 +100,8 @@ pub(crate) enum ExcerptSource {
     Demo,
     /// The problems the language servers published.
     Errors,
+    /// The files changed against `HEAD`.
+    Changes,
 }
 
 impl ExcerptSource {
@@ -80,6 +109,7 @@ impl ExcerptSource {
         match self {
             Self::Demo => "Excerpts",
             Self::Errors => "Errors",
+            Self::Changes => "Changes",
         }
     }
 }
@@ -105,6 +135,13 @@ pub(super) struct ExcerptTab {
     /// Whether the next layout scrolls to the active snippet: the cursor moved since. The
     /// wheel clears it, so that it can scroll the cursor out of view.
     follow: bool,
+    /// Whether a snippet with an old text is drawn as the old text on the left and the document
+    /// on the right (see `split.rs`).
+    split: bool,
+    /// The old text of each file there is one of, when split.
+    bases: HashMap<PathBuf, split::Base>,
+    /// How each document lines up with its old text, when split.
+    aligned: HashMap<DocumentId, split::Aligned>,
 }
 
 #[derive(Debug)]
@@ -114,6 +151,10 @@ struct Snippet {
     loaded: Option<Loaded>,
     /// Why the file could not be read.
     failure: Option<String>,
+    /// The view of the old side, when split.
+    old_view: ViewState,
+    /// The lines of the old text the snippet shows, as of the last layout (for their colors).
+    old_lines: Option<Range<usize>>,
 }
 
 #[derive(Debug)]
@@ -124,6 +165,9 @@ struct Loaded {
     /// The view of the snippet while the cursor is in another one; empty while it is the
     /// active one, whose view is the tab's.
     view: ViewState,
+    /// The version of the document when it was read: a document that has another since was
+    /// edited after the list was made.
+    version: u64,
 }
 
 /// Which way the cursor leaves a snippet.
@@ -192,14 +236,27 @@ impl ExcerptTab {
     /// How many rows the snippet takes: its lines and its frame.
     fn height(&self, index: usize, documents: &HashMap<DocumentId, Document>) -> u16 {
         let snippet = &self.snippets[index];
+        if let Some((rows, _)) = self.split_rows(index, documents) {
+            return u16::try_from(rows.len())
+                .unwrap_or(u16::MAX)
+                .saturating_add(FRAME_ROWS);
+        }
         let lines = match &snippet.loaded {
             Some(loaded) => documents.get(&loaded.document).map_or(1, |document| {
                 let range = lines_of(&document.buffer, &loaded.bytes);
                 range.end - range.start
             }),
+            None if snippet.item.deleted => 0,
             None => snippet.item.lines.max(1),
         };
-        u16::try_from(lines)
+        // Split, the old lines are in the rows of the alignment; before the file is read the
+        // snippet is as tall as it is going to be.
+        let expects_split = self.split && snippet.loaded.is_none() && snippet.item.base.is_some();
+        let above = match expects_split {
+            true => Self::extra_rows(&snippet.item),
+            false => snippet.item.above.len(),
+        };
+        u16::try_from(lines + above)
             .unwrap_or(u16::MAX)
             .saturating_add(FRAME_ROWS)
     }
@@ -282,10 +339,13 @@ impl Workspace {
         source: ExcerptSource,
         items: Vec<ExcerptItem>,
     ) -> Result<(), String> {
-        let Some(first) = items.first() else {
+        if items.is_empty() {
             return Err("there is nothing to show in an excerpt tab".to_owned());
+        }
+        let Some(first) = editable_from(&items, 0) else {
+            return Err("there is nothing to edit here: every file is gone".to_owned());
         };
-        let loaded = self.load_snippet(first)?;
+        let loaded = self.load_snippet(&items[first])?;
         let document = loaded.document;
         let start = lines_of(&self.documents[&document].buffer, &loaded.bytes).start;
 
@@ -304,21 +364,26 @@ impl Workspace {
                 item,
                 loaded: None,
                 failure: None,
+                old_view: ViewState::default(),
+                old_lines: None,
             })
             .collect();
-        snippets[0].loaded = Some(loaded);
+        snippets[first].loaded = Some(loaded);
 
         let mut tab = self.new_tab(document, view);
         tab.excerpt = Some(Box::new(ExcerptTab {
             source,
             snippets,
-            active: 0,
+            active: first,
             first: 0,
             shown: Vec::new(),
             seen: None,
             saved: Vec::new(),
             checked: None,
             follow: true,
+            split: false,
+            bases: HashMap::new(),
+            aligned: HashMap::new(),
         }));
         let pane = self.focused_pane_mut();
         pane.tabs.push(tab);
@@ -336,6 +401,9 @@ impl Workspace {
 
     /// Opens the file of `item` (or finds it open) and takes its lines.
     fn load_snippet(&mut self, item: &ExcerptItem) -> Result<Loaded, String> {
+        if item.deleted {
+            return Err(format!("{} is gone from the disk", item.path.display()));
+        }
         let document = match self.document_of_path(&item.path) {
             Some(document) => document,
             None => {
@@ -357,6 +425,7 @@ impl Workspace {
             document,
             bytes,
             view,
+            version: buffer.version(),
         })
     }
 
@@ -457,6 +526,16 @@ impl Workspace {
     fn show_file_at(&mut self, document: DocumentId, at: Position) {
         self.show_document(document);
         self.with_editor(|editor| editor.go_to(at));
+    }
+
+    /// Keys for the old texts the tab at `tab_index` of pane `index` still has to read, which
+    /// the colors of each are asked for by.
+    fn keys_for_old_texts(&mut self, index: usize, tab_index: usize) -> Vec<u64> {
+        let missing = self.panes[index].tabs[tab_index]
+            .excerpt
+            .as_deref()
+            .map_or(0, ExcerptTab::missing_bases);
+        (0..missing).map(|_| u64::from(self.take_id())).collect()
     }
 
     /// Whether the tab in front of the focused pane is an excerpt tab.
@@ -602,6 +681,50 @@ impl Workspace {
         !buffer.is_dirty() && !has_problem
     }
 
+    /// Makes the list of the first excerpt tab made from `source` again, and shows that tab.
+    /// `None` when there is no such tab.
+    pub(crate) fn refresh_excerpt_of(
+        &mut self,
+        source: ExcerptSource,
+        items: Vec<ExcerptItem>,
+    ) -> Option<Result<(), String>> {
+        let (pane, tab_index) = self.panes.iter().enumerate().find_map(|(pane, p)| {
+            let tab = p.tabs.iter().position(|tab| {
+                tab.excerpt
+                    .as_deref()
+                    .is_some_and(|excerpt| excerpt.source == source)
+            })?;
+            Some((pane, tab))
+        })?;
+        let result = self.refresh_excerpt_at(pane, tab_index, items, None);
+        if result.is_ok() {
+            self.focused = self.panes[pane].id;
+            self.panes[pane].active = tab_index;
+        }
+        Some(result)
+    }
+
+    /// Draws the snippets of the excerpt tab in front split (the old text on the left) or not.
+    /// Whether the tab in front is an excerpt tab.
+    pub(crate) fn set_excerpt_split(&mut self, split: bool) -> bool {
+        let pane = self.focused_index();
+        let active = self.panes[pane].active;
+        let Some(excerpt) = self.panes[pane]
+            .tabs
+            .get_mut(active)
+            .and_then(|tab| tab.excerpt.as_deref_mut())
+        else {
+            return false;
+        };
+        excerpt.split = split;
+        true
+    }
+
+    /// Whether the excerpt tab in front is drawn split; `None` when it is not an excerpt tab.
+    pub(crate) fn excerpt_is_split(&self) -> Option<bool> {
+        Some(self.active_tab()?.excerpt.as_deref()?.split)
+    }
+
     /// What the excerpt tab in front was made from, when there is one.
     pub(crate) fn excerpt_source(&self) -> Option<ExcerptSource> {
         Some(self.active_tab()?.excerpt.as_deref()?.source)
@@ -668,7 +791,11 @@ impl Workspace {
             (Some(index), _) => Some(index),
             (None, true) => None,
             (None, false) => {
-                Some(prefer.map_or(0, |index| index.min(items.len().saturating_sub(1))))
+                let from = prefer.map_or(0, |index| index.min(items.len().saturating_sub(1)));
+                match editable_from(&items, from) {
+                    Some(index) => Some(index),
+                    None => return Err("there is nothing to edit now".to_owned()),
+                }
             }
         };
         let preloaded = match fresh_active {
@@ -697,6 +824,8 @@ impl Workspace {
                 item,
                 loaded: None,
                 failure: None,
+                old_view: ViewState::default(),
+                old_lines: None,
             })
             .collect();
         let mut active = fresh_active.unwrap_or(0);
@@ -732,6 +861,10 @@ impl Workspace {
             }
         }
         excerpt.snippets = snippets;
+        // The old texts are of the files as `HEAD` had them when the list was made.
+        self.forgotten.extend(excerpt.base_keys());
+        excerpt.bases.clear();
+        excerpt.aligned.clear();
         excerpt.active = active;
         excerpt.first = 0;
         excerpt.shown.clear();
@@ -776,17 +909,30 @@ impl Workspace {
             return None;
         }
         let lines = lines_of(&self.documents[&tab.document].buffer, &loaded.bytes);
-        let (edge, neighbour, entry) = match direction {
-            Direction::Forward => (lines.end - 1, excerpt.active.checked_add(1)?, Entry::Top),
+        let (edge, entry) = match direction {
+            Direction::Forward => (lines.end - 1, Entry::Top),
             Direction::Backward => (
                 lines.start,
-                excerpt.active.checked_sub(1)?,
                 Entry::Bottom {
                     column: head.column,
                 },
             ),
         };
-        (head.line == edge && neighbour < excerpt.len()).then_some((neighbour, entry))
+        if head.line != edge {
+            return None;
+        }
+        // A file that is gone has nothing to put the cursor in: the next one is the neighbour.
+        let mut neighbour = excerpt.active;
+        loop {
+            neighbour = match direction {
+                Direction::Forward => neighbour.checked_add(1)?,
+                Direction::Backward => neighbour.checked_sub(1)?,
+            };
+            let snippet = excerpt.snippets.get(neighbour)?;
+            if !snippet.item.deleted {
+                return Some((neighbour, entry));
+            }
+        }
     }
 
     /// After an edit or a motion in an excerpt tab: keeps the cursor inside its snippet,
@@ -839,6 +985,9 @@ impl Workspace {
             let Some(snippet) = excerpt.and_then(|excerpt| excerpt.snippets.get(index)) else {
                 return false;
             };
+            if snippet.item.deleted {
+                return false;
+            }
             match snippet.loaded {
                 Some(_) => None,
                 None => Some(snippet.item.clone()),
@@ -907,11 +1056,13 @@ impl Workspace {
         self.keep_in_snippet(index, active_tab);
 
         let area = self.panes[index].editor_area;
+        let mut keys = self.keys_for_old_texts(index, active_tab);
         let documents = &self.documents;
         let tab = &mut self.panes[index].tabs[active_tab];
         let Some(excerpt) = tab.excerpt.as_deref_mut() else {
             return false;
         };
+        excerpt.prepare_split(documents, &mut keys);
         let heights: Vec<u16> = (0..excerpt.len())
             .map(|snippet| excerpt.height(snippet, documents))
             .collect();
@@ -921,7 +1072,7 @@ impl Workspace {
             .iter()
             .filter(|(snippet, ..)| {
                 let snippet = &excerpt.snippets[*snippet];
-                snippet.loaded.is_none() && snippet.failure.is_none()
+                snippet.loaded.is_none() && snippet.failure.is_none() && !snippet.item.deleted
             })
             .map(|(snippet, ..)| (*snippet, excerpt.snippets[*snippet].item.clone()))
             .collect();
@@ -936,13 +1087,18 @@ impl Workspace {
             }
         }
 
+        let mut keys = self.keys_for_old_texts(index, active_tab);
         let documents = &self.documents;
         let Tab { view, excerpt, .. } = &mut self.panes[index].tabs[active_tab];
         let Some(excerpt) = excerpt.as_deref_mut() else {
             return false;
         };
+        excerpt.prepare_split(documents, &mut keys);
         let active = excerpt.active;
         excerpt.shown.clear();
+        for snippet in &mut excerpt.snippets {
+            snippet.old_lines = None;
+        }
         for (snippet, y, height) in plan {
             let rect = Rect {
                 y: area.y + y,
@@ -950,7 +1106,18 @@ impl Workspace {
                 ..area
             };
             excerpt.shown.push((snippet, rect));
-            let Some(loaded) = excerpt.snippets[snippet].loaded.as_mut() else {
+            let split = excerpt.split_rows(snippet, documents);
+            let ExcerptTab {
+                snippets, bases, ..
+            } = &mut *excerpt;
+            let Snippet {
+                item,
+                loaded,
+                old_view,
+                old_lines,
+                ..
+            } = &mut snippets[snippet];
+            let Some(loaded) = loaded.as_mut() else {
                 continue;
             };
             let buffer = &documents[&loaded.document].buffer;
@@ -958,8 +1125,35 @@ impl Workspace {
                 true => &mut *view,
                 false => &mut loaded.view,
             };
-            view.show_from(lines_of(buffer, &loaded.bytes).start);
-            editor_render::prepare(buffer, view, outer.inner(rect), &bare);
+            let lines = lines_of(buffer, &loaded.bytes);
+            if let Some((rows, alignment)) = split {
+                let (left, right) = super::diff::sides_of(outer.inner(rect));
+                view.show_from(lines.start);
+                view.set_aligned(Arc::clone(&alignment), DiffSide::New);
+                view.set_aligned_start(rows.start);
+                editor_render::prepare(buffer, view, right, &bare);
+                view.set_aligned_start(rows.start);
+                *old_lines = split::old_lines_in(&alignment, &rows);
+                if let Some(base) = bases.get(&item.path) {
+                    old_view.set_aligned(alignment, DiffSide::Old);
+                    editor_render::prepare_following(
+                        &base.buffer,
+                        old_view,
+                        left,
+                        &bare,
+                        rows.start,
+                    );
+                }
+                continue;
+            }
+            view.clear_aligned();
+            old_view.clear_aligned();
+            let text = text_area(outer.inner(rect), item.above.len());
+            if text.height == 0 {
+                continue;
+            }
+            view.show_from(lines.start);
+            editor_render::prepare(buffer, view, text, &bare);
         }
         true
     }
@@ -981,7 +1175,10 @@ impl Workspace {
             let snippet = &excerpt.snippets[*index];
             let is_active = *index == excerpt.active;
             let Some(loaded) = &snippet.loaded else {
-                draw_unread(frame, theme, snippet, *rect, &outer);
+                match snippet.item.deleted {
+                    true => draw_deleted(frame, theme, snippet, *rect, &outer, excerpt.split),
+                    false => draw_unread(frame, theme, snippet, *rect, &outer),
+                }
                 continue;
             };
             let document = &self.documents[&loaded.document];
@@ -999,9 +1196,47 @@ impl Workspace {
                 Some(note) => format!("{place}  {note}"),
                 None => place,
             };
+            // The list was made before this edit: the red lines and the marks may be old.
+            let title = match document.buffer.version() == loaded.version {
+                true => title,
+                false => format!("{title}  [edited: refresh to see the changes again]"),
+            };
             let here = focused && is_active;
             let block = outer.block(theme, Some(&title), here);
             frame.render_widget(block, *rect);
+            let inner = outer.inner(*rect);
+            let old_side = excerpt
+                .split_rows(*index, &self.documents)
+                .and_then(|_| excerpt.base_of(&snippet.item));
+            let text = match old_side {
+                Some(base) => {
+                    let (left, right) = super::diff::sides_of(inner);
+                    let no_marks = crate::git::Lines::default();
+                    let old = editor_render::Content {
+                        editor: EditorRef::new(&base.buffer, &snippet.old_view),
+                        syntax: base.syntax.spans(),
+                        focused: false,
+                        live: false,
+                        find: None,
+                        diagnostics: &[],
+                        git: &no_marks,
+                        action_line: None,
+                        breakpoints: &[],
+                        stop_line: None,
+                        title: None,
+                        cursor: false,
+                    };
+                    editor_render::draw(frame, theme, old, left, &bare);
+                    right
+                }
+                None => {
+                    draw_removed(frame, theme, &snippet.item.above, inner);
+                    text_area(inner, snippet.item.above.len())
+                }
+            };
+            if text.height == 0 {
+                continue;
+            }
             let shown_breakpoints = state.breakpoints().shown(loaded.document);
             let content = editor_render::Content {
                 editor: EditorRef::new(&document.buffer, view),
@@ -1017,9 +1252,76 @@ impl Workspace {
                 title: None,
                 cursor: true,
             };
-            editor_render::draw(frame, theme, content, outer.inner(*rect), &bare);
+            editor_render::draw(frame, theme, content, text, &bare);
         }
     }
+}
+
+/// The part of `inner` that is left for the lines of a snippet under `above` red rows.
+fn text_area(inner: Rect, above: usize) -> Rect {
+    let rows = u16::try_from(above).unwrap_or(u16::MAX).min(inner.height);
+    Rect {
+        y: inner.y + rows,
+        height: inner.height - rows,
+        ..inner
+    }
+}
+
+/// The old lines that are gone, in red, at the top of `inner`: as many as fit.
+fn draw_removed(frame: &mut Frame, theme: &Theme, removed: &[String], inner: Rect) {
+    let rows = usize::from(inner.height).min(removed.len());
+    if rows == 0 {
+        return;
+    }
+    let area = Rect {
+        height: rows as u16,
+        ..inner
+    };
+    let lines: Vec<String> = removed[..rows]
+        .iter()
+        .map(|line| format!(" - {line}"))
+        .collect();
+    frame.render_widget(
+        Paragraph::new(lines.join("\n")).style(theme.style("diff.removed")),
+        area,
+    );
+}
+
+/// A file that is gone from the disk: its title and what it had, in red.
+fn draw_deleted(
+    frame: &mut Frame,
+    theme: &Theme,
+    snippet: &Snippet,
+    area: Rect,
+    pane_frame: &PaneFrame,
+    split: bool,
+) {
+    let name = snippet.item.path.file_name().map_or_else(
+        || snippet.item.path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let title = match &snippet.item.note {
+        Some(note) => format!("{name}  {note}"),
+        None => name,
+    };
+    let block = pane_frame.block(theme, pane_frame.title_text(&title), false);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    // Split, the old lines are on the left, where the old text is.
+    let inner = match split {
+        true => super::diff::sides_of(inner).0,
+        false => inner,
+    };
+    draw_removed(frame, theme, &snippet.item.above, inner);
+}
+
+/// The first snippet at or after `from` that has a document to put the cursor in, else the
+/// first of all.
+fn editable_from(items: &[ExcerptItem], from: usize) -> Option<usize> {
+    let editable = |index: &usize| !items[*index].deleted;
+    (from..items.len())
+        .find(editable)
+        .or_else(|| (0..items.len()).find(editable))
 }
 
 /// What a snippet shows before its file is read, or when it cannot be.
