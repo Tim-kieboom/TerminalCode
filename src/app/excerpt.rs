@@ -1,6 +1,7 @@
 //! The excerpt tab, as far as the app takes part in it: making the lists of snippets.
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use super::App;
 use crate::components::errors::{ErrorTarget, Problem, excerpt_items};
@@ -37,6 +38,14 @@ impl App {
         }
         if self.open_excerpt_of(ExcerptSource::Errors, items) {
             self.state.notify(ERRORS_NOTE);
+        }
+    }
+
+    /// Shows the whole file of the snippet the cursor is in, in an ordinary tab.
+    pub(super) fn open_excerpt_file(&mut self) {
+        self.mark_jump();
+        if !self.state.workspace_mut().open_snippet_file() {
+            self.state.notify("this is not an excerpt tab");
         }
     }
 
@@ -79,10 +88,42 @@ impl App {
             .collect()
     }
 
+    /// After a save: drops the snippets of the error view whose problems are gone, once the
+    /// servers are done checking (a checker clears its problems when it starts, so a list
+    /// looked at then would look fixed).
+    pub(super) fn drop_fixed_excerpts(&mut self) {
+        if !self.state.workspace_mut().fixed_check_due(Instant::now()) || self.lsp_is_busy() {
+            return;
+        }
+        let problems: Vec<(PathBuf, usize)> = self
+            .error_problems()
+            .into_iter()
+            .map(|problem| (problem.path, problem.line))
+            .collect();
+        let dropped = self.state.workspace_mut().drop_fixed_snippets(&problems);
+        if dropped.snippets > 0 {
+            self.needs_redraw = true;
+        }
+        if dropped.closed_tabs > 0 {
+            self.state.notify("the problems in the list are all fixed");
+        }
+    }
+
+    /// Whether a language server says it is working on something (the status bar's text has
+    /// the job after the name of the server).
+    fn lsp_is_busy(&self) -> bool {
+        self.state
+            .lsp_status()
+            .is_some_and(|status| status.contains(": "))
+    }
+
     fn error_items(&self) -> Vec<ExcerptItem> {
+        excerpt_items(self.error_problems())
+    }
+
+    fn error_problems(&self) -> Vec<Problem> {
         let workspace = self.state.workspace();
-        let problems = self
-            .state
+        self.state
             .error_rows()
             .into_iter()
             .filter_map(|row| {
@@ -100,7 +141,6 @@ impl App {
                     message: row.message,
                 })
             })
-            .collect();
-        excerpt_items(problems)
+            .collect()
     }
 }

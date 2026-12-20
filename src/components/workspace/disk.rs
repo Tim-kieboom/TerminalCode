@@ -181,6 +181,7 @@ impl Workspace {
         doc.buffer.save()?;
         doc.saves += 1;
         doc.warned = None;
+        self.note_saved_in_excerpts(id);
         Ok(SaveOutcome::Saved)
     }
 

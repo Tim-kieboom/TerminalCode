@@ -279,6 +279,8 @@ pub(crate) enum Action {
     ExcerptOpenErrors,
     /// Makes the list of the excerpt tab in front again (the problems now, for the error view).
     ExcerptRefresh,
+    /// Shows the whole file of the snippet the cursor is in, in an ordinary tab.
+    ExcerptOpenFile,
     /// Moves the cursor to the next change (or the one before): in a diff tab the changes against
     /// `HEAD`, else the lines with a bar in the gutter. Goes round after the last.
     #[serde(alias = "diff_next_change")]
@@ -549,6 +551,7 @@ impl Action {
             Self::ExcerptOpenDemo => "Excerpt: Open Demo",
             Self::ExcerptOpenErrors => "Excerpt: Open Errors",
             Self::ExcerptRefresh => "Excerpt: Refresh",
+            Self::ExcerptOpenFile => "Excerpt: Open File",
             Self::NextChange => "Git: Next Change",
             Self::PreviousChange => "Git: Previous Change",
             Self::Debug => "Debug: Start",
@@ -725,6 +728,7 @@ impl Action {
             Self::ExcerptOpenDemo,
             Self::ExcerptOpenErrors,
             Self::ExcerptRefresh,
+            Self::ExcerptOpenFile,
             Self::NextChange,
             Self::PreviousChange,
             Self::Debug,

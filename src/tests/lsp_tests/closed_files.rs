@@ -182,3 +182,28 @@ fn the_error_view_as_excerpts_shows_the_lines_around_a_problem_of_a_file_that_is
     assert!(screen.contains("error: mismatched types"), "{screen}");
     assert!(screen.contains("Errors (1)"), "{screen}");
 }
+
+#[test]
+fn saving_a_fix_drops_its_snippet_from_the_error_view_when_the_server_has_nothing_to_say() {
+    let (mut rig, _dir, _other) = about_another_file(in_project, true);
+    rig.wait_until("the row", |rig| !rows(rig).is_empty());
+    rig.app.run_action(Action::ExcerptOpenErrors);
+    assert!(rig.screen().contains("Errors (1)"));
+    // The file is opened for its snippet, and the server tells about it again.
+    rig.sync();
+    rig.pump_for(Duration::from_millis(300));
+    rig.sync();
+    assert!(!rows(&rig).is_empty());
+
+    rig.app
+        .state_mut()
+        .edit(|editor| editor.insert_text("// fixed\n").unwrap());
+    rig.app.run_action(Action::Save);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while rig.screen().contains("Errors (1)") {
+        assert!(Instant::now() < deadline, "the tab is still there");
+        rig.pump_for(Duration::from_millis(20));
+        rig.sync();
+    }
+}

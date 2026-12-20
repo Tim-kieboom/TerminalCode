@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -33,8 +34,24 @@ use crate::ui::theme::Theme;
 /// The rows the frame of a snippet takes besides its lines: the top border, which has the title.
 const FRAME_ROWS: u16 = 1;
 
+/// How long after a save the snippets of the file are dropped as soon as their problems are
+/// gone: a checker may take a while to say so.
+const AFTER_SAVE: Duration = Duration::from_secs(60);
+
+/// How often the list of problems is looked at while that waits.
+const CHECK_EVERY: Duration = Duration::from_millis(300);
+
 /// The least room worth drawing a snippet in: its frame and one line.
 const MIN_ROOM: u16 = FRAME_ROWS + 1;
+
+/// What [`Workspace::drop_fixed_snippets`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Dropped {
+    /// How many snippets were dropped.
+    pub(crate) snippets: usize,
+    /// How many tabs were closed because none was left.
+    pub(crate) closed_tabs: usize,
+}
 
 /// One entry of the list an excerpt tab is made from: some lines of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +97,11 @@ pub(super) struct ExcerptTab {
     shown: Vec<(usize, Rect)>,
     /// The snippet and place the cursor was at when last looked at.
     seen: Option<(usize, Position)>,
+    /// The documents saved lately, and when: their snippets are dropped once the problems in
+    /// them are gone.
+    saved: Vec<(DocumentId, Instant)>,
+    /// When the list of problems was last looked at for that.
+    checked: Option<Instant>,
     /// Whether the next layout scrolls to the active snippet: the cursor moved since. The
     /// wheel clears it, so that it can scroll the cursor out of view.
     follow: bool,
@@ -294,6 +316,8 @@ impl Workspace {
             first: 0,
             shown: Vec::new(),
             seen: None,
+            saved: Vec::new(),
+            checked: None,
             follow: true,
         }));
         let pane = self.focused_pane_mut();
@@ -389,6 +413,195 @@ impl Workspace {
         }
     }
 
+    /// Shows the whole file of the snippet the cursor is in, in an ordinary tab (the one that
+    /// has it, or a new one), with the cursor where it was in the snippet. Whether the tab in
+    /// front is an excerpt tab.
+    pub(crate) fn open_snippet_file(&mut self) -> bool {
+        let Some(tab) = self.active_tab().filter(|tab| tab.excerpt.is_some()) else {
+            return false;
+        };
+        let (document, head) = (tab.document, tab.view.selections().primary().head());
+        self.show_file_at(document, head);
+        true
+    }
+
+    /// A press on the title line of a snippet shows the whole file of it, like
+    /// [`Workspace::open_snippet_file`], with the cursor where the snippet has it. Whether the
+    /// press was on a title line.
+    pub(super) fn open_file_at_title(&mut self, pane: usize, column: u16, row: u16) -> bool {
+        let tab_index = self.panes[pane].active;
+        let Some(tab) = self.panes[pane].tabs.get(tab_index) else {
+            return false;
+        };
+        let Some(excerpt) = tab.excerpt.as_deref() else {
+            return false;
+        };
+        let hit = excerpt
+            .shown
+            .iter()
+            .find(|(_, rect)| rect.y == row && super::contains(*rect, column, row));
+        let Some((index, _)) = hit else {
+            return false;
+        };
+        let Some(loaded) = excerpt.snippets[*index].loaded.as_ref() else {
+            return false;
+        };
+        let Some(view) = excerpt.view_of(*index, &tab.view) else {
+            return false;
+        };
+        let (document, head) = (loaded.document, view.selections().primary().head());
+        self.show_file_at(document, head);
+        true
+    }
+
+    fn show_file_at(&mut self, document: DocumentId, at: Position) {
+        self.show_document(document);
+        self.with_editor(|editor| editor.go_to(at));
+    }
+
+    /// Whether the tab in front of the focused pane is an excerpt tab.
+    #[cfg(test)]
+    pub(crate) fn active_is_excerpt(&self) -> bool {
+        self.active_tab().is_some_and(|tab| tab.excerpt.is_some())
+    }
+
+    /// Notes that `document` was saved, for the error excerpt tabs that show it.
+    pub(super) fn note_saved_in_excerpts(&mut self, document: DocumentId) {
+        for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+            let Some(excerpt) = tab.excerpt.as_deref_mut() else {
+                continue;
+            };
+            if excerpt.source != ExcerptSource::Errors || excerpt.holds(document) == 0 {
+                continue;
+            }
+            excerpt.saved.retain(|(saved, _)| *saved != document);
+            excerpt.saved.push((document, Instant::now()));
+            excerpt.checked = None;
+        }
+    }
+
+    /// Whether it is time to look at the problems for the snippets whose problems may have been
+    /// fixed by a save (see [`Workspace::drop_fixed_snippets`]). Says so at most every
+    /// [`CHECK_EVERY`], and only while a save is recent.
+    pub(crate) fn fixed_check_due(&mut self, now: Instant) -> bool {
+        let mut due = false;
+        for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+            let Some(excerpt) = tab.excerpt.as_deref_mut() else {
+                continue;
+            };
+            excerpt
+                .saved
+                .retain(|(_, at)| now.duration_since(*at) < AFTER_SAVE);
+            let waiting = !excerpt.saved.is_empty();
+            let looked = excerpt
+                .checked
+                .is_some_and(|at| now.duration_since(at) < CHECK_EVERY);
+            if waiting && !looked {
+                excerpt.checked = Some(now);
+                due = true;
+            }
+        }
+        due
+    }
+
+    /// Drops, from the error excerpt tabs, the snippets of documents saved lately that have
+    /// none of `problems` (a file and a line, from 0) in their lines any more. A snippet of a
+    /// document with unsaved changes stays. When the cursor was in a dropped snippet it goes
+    /// to the next one; a tab with no snippet left is closed.
+    pub(crate) fn drop_fixed_snippets(&mut self, problems: &[(PathBuf, usize)]) -> Dropped {
+        let at: Vec<(Option<DocumentId>, usize)> = problems
+            .iter()
+            .map(|(path, line)| (self.document_of_path(path), *line))
+            .collect();
+        let tabs: Vec<(usize, usize)> = self
+            .panes
+            .iter()
+            .enumerate()
+            .flat_map(|(pane, p)| (0..p.tabs.len()).map(move |tab| (pane, tab)))
+            .filter(|&(pane, tab)| {
+                let excerpt = self.panes[pane].tabs[tab].excerpt.as_deref();
+                excerpt.is_some_and(|excerpt| {
+                    excerpt.source == ExcerptSource::Errors && !excerpt.saved.is_empty()
+                })
+            })
+            .collect();
+
+        let mut dropped = Dropped::default();
+        let mut closing = Vec::new();
+        for (pane, tab_index) in tabs {
+            let Some(excerpt) = self.panes[pane].tabs[tab_index].excerpt.as_deref() else {
+                continue;
+            };
+            let (mut remaining, mut fixed, mut prefer) = (Vec::new(), 0, None);
+            for (index, snippet) in excerpt.snippets.iter().enumerate() {
+                let item = self.current_item(snippet);
+                if self.is_fixed(excerpt, snippet, &at) {
+                    fixed += 1;
+                    if index == excerpt.active {
+                        prefer = Some(remaining.len());
+                    }
+                    continue;
+                }
+                remaining.push(item);
+            }
+            if fixed == 0 {
+                continue;
+            }
+            if remaining.is_empty() {
+                closing.push((pane, tab_index));
+                dropped.snippets += fixed;
+                continue;
+            }
+            if self
+                .refresh_excerpt_at(pane, tab_index, remaining, prefer)
+                .is_ok()
+            {
+                dropped.snippets += fixed;
+            }
+        }
+        for (pane, tab_index) in closing.into_iter().rev() {
+            self.remove_tab(pane, tab_index);
+            dropped.closed_tabs += 1;
+        }
+        dropped
+    }
+
+    /// The item of `snippet` with the lines it has now.
+    fn current_item(&self, snippet: &Snippet) -> ExcerptItem {
+        let mut item = snippet.item.clone();
+        if let Some(loaded) = &snippet.loaded {
+            let lines = lines_of(&self.documents[&loaded.document].buffer, &loaded.bytes);
+            item.first_line = lines.start;
+            item.lines = lines.end - lines.start;
+        }
+        item
+    }
+
+    /// Whether `snippet` is of a document saved lately with no problem in its lines.
+    fn is_fixed(
+        &self,
+        excerpt: &ExcerptTab,
+        snippet: &Snippet,
+        problems: &[(Option<DocumentId>, usize)],
+    ) -> bool {
+        let Some(loaded) = &snippet.loaded else {
+            return false;
+        };
+        if !excerpt
+            .saved
+            .iter()
+            .any(|(saved, _)| *saved == loaded.document)
+        {
+            return false;
+        }
+        let buffer = &self.documents[&loaded.document].buffer;
+        let lines = lines_of(buffer, &loaded.bytes);
+        let has_problem = problems
+            .iter()
+            .any(|(document, line)| *document == Some(loaded.document) && lines.contains(line));
+        !buffer.is_dirty() && !has_problem
+    }
+
     /// What the excerpt tab in front was made from, when there is one.
     pub(crate) fn excerpt_source(&self) -> Option<ExcerptSource> {
         Some(self.active_tab()?.excerpt.as_deref()?.source)
@@ -403,6 +616,18 @@ impl Workspace {
     pub(crate) fn refresh_excerpt(&mut self, items: Vec<ExcerptItem>) -> Result<(), String> {
         let pane = self.focused_index();
         let tab_index = self.panes[pane].active;
+        self.refresh_excerpt_at(pane, tab_index, items, None)
+    }
+
+    /// [`Workspace::refresh_excerpt`] for any tab. When the snippet the cursor is in is not in
+    /// the new list, the cursor goes to snippet `prefer` of it (the first when there is none).
+    fn refresh_excerpt_at(
+        &mut self,
+        pane: usize,
+        tab_index: usize,
+        items: Vec<ExcerptItem>,
+        prefer: Option<usize>,
+    ) -> Result<(), String> {
         let tab = &self.panes[pane].tabs[tab_index];
         let Some(excerpt) = tab.excerpt.as_deref() else {
             return Err("this is not an excerpt tab".to_owned());
@@ -442,7 +667,9 @@ impl Workspace {
         let fresh_active = match (place_of_cursor, active_stays) {
             (Some(index), _) => Some(index),
             (None, true) => None,
-            (None, false) => Some(0),
+            (None, false) => {
+                Some(prefer.map_or(0, |index| index.min(items.len().saturating_sub(1))))
+            }
         };
         let preloaded = match fresh_active {
             Some(index) => Some(self.load_snippet(&items[index])?),

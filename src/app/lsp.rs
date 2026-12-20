@@ -463,6 +463,7 @@ impl App {
     /// for what was typed, `didSave`, and `didClose`. Called before each frame,
     /// so a burst of typing between two frames is one message.
     pub(crate) fn lsp_sync(&mut self) {
+        self.drop_fixed_excerpts();
         // A tab that closed leaves what the server said about its file listed.
         let documents: Vec<_> = self
             .state

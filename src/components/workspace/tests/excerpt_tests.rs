@@ -1,5 +1,6 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -512,5 +513,178 @@ fn the_title_of_a_snippet_says_its_note() {
     assert!(
         rows[1].contains("a.txt (1-2)") && rows[1].contains("error: mismatched types"),
         "{rows:?}"
+    );
+}
+
+#[test]
+fn the_whole_file_of_the_snippet_opens_in_an_ordinary_tab_at_the_cursor() {
+    let dir = folder();
+    let mut workspace = excerpt_of(vec![item(&dir, "a.txt", 2, 3), item(&dir, "b.txt", 5, 2)]);
+    screen(&mut workspace);
+    press(&mut workspace, Motion::Down);
+    let tabs = workspace.tab_count_for_test();
+
+    assert!(workspace.open_snippet_file());
+
+    assert_eq!(workspace.tab_count_for_test(), tabs + 1);
+    assert_eq!(cursor_in(&workspace), ("a.txt".to_owned(), 3));
+    assert!(!workspace.active_is_excerpt(), "an ordinary tab");
+    let rows = screen(&mut workspace).join("\n");
+    assert!(
+        rows.contains("a0") && rows.contains("a9"),
+        "the whole file: {rows}"
+    );
+
+    // The excerpt tab is still there, and its snippet is the same document.
+    workspace.previous_tab();
+    assert!(workspace.active_is_excerpt());
+    assert_eq!(workspace.document_count(), 3);
+}
+
+#[test]
+fn opening_the_file_is_not_possible_from_an_ordinary_tab() {
+    let mut workspace = Workspace::new(Editor::default());
+
+    assert!(!workspace.open_snippet_file());
+}
+
+#[test]
+fn a_click_on_the_title_line_of_a_snippet_opens_its_file_at_the_snippets_cursor() {
+    let dir = folder();
+    let mut workspace = excerpt_of(vec![item(&dir, "a.txt", 0, 2), item(&dir, "b.txt", 5, 2)]);
+    let rows = screen(&mut workspace);
+    let title = u16::try_from(row_of(&rows, "b.txt").unwrap()).unwrap();
+
+    workspace
+        .mouse_press(3, title, false, Clicks::Single)
+        .unwrap();
+
+    assert_eq!(cursor_in(&workspace), ("b.txt".to_owned(), 5));
+    assert!(!workspace.active_is_excerpt());
+}
+
+fn errors_of(items: Vec<ExcerptItem>) -> Workspace {
+    let mut workspace = Workspace::new(Editor::default());
+    workspace
+        .open_excerpt(ExcerptSource::Errors, items)
+        .unwrap();
+    workspace
+}
+
+fn save(workspace: &mut Workspace, path: &Path) {
+    let document = workspace.document_of_path(path).unwrap();
+    workspace.save_document(document).unwrap();
+}
+
+fn problem(dir: &TempDir, name: &str, line: usize) -> (PathBuf, usize) {
+    (dir.path().join(name), line)
+}
+
+#[test]
+fn saving_a_file_drops_its_snippet_once_its_problems_are_gone_and_the_cursor_moves_on() {
+    let dir = folder();
+    let mut workspace = errors_of(vec![item(&dir, "a.txt", 0, 3), item(&dir, "b.txt", 0, 3)]);
+    screen(&mut workspace);
+    type_in_cursor(&mut workspace, "fixed ");
+    save(&mut workspace, &dir.path().join("a.txt"));
+
+    assert!(workspace.fixed_check_due(Instant::now()));
+    let dropped = workspace.drop_fixed_snippets(&[problem(&dir, "b.txt", 1)]);
+
+    assert_eq!(dropped.snippets, 1);
+    let rows = screen(&mut workspace).join("\n");
+    assert!(!rows.contains("a0") && rows.contains("b0"), "{rows}");
+    assert_eq!(cursor_in(&workspace).0, "b.txt", "the cursor moved on");
+}
+
+#[test]
+fn a_snippet_whose_problem_is_still_there_stays_after_a_save() {
+    let dir = folder();
+    let mut workspace = errors_of(vec![item(&dir, "a.txt", 0, 3), item(&dir, "b.txt", 0, 3)]);
+    screen(&mut workspace);
+    type_in_cursor(&mut workspace, "x");
+    save(&mut workspace, &dir.path().join("a.txt"));
+
+    let dropped = workspace.drop_fixed_snippets(&[problem(&dir, "a.txt", 2)]);
+
+    assert_eq!(dropped.snippets, 0);
+}
+
+#[test]
+fn only_the_snippets_of_saved_files_are_dropped() {
+    let dir = folder();
+    let mut workspace = errors_of(vec![item(&dir, "a.txt", 0, 3), item(&dir, "b.txt", 0, 3)]);
+    screen(&mut workspace);
+    type_in_cursor(&mut workspace, "x");
+    save(&mut workspace, &dir.path().join("a.txt"));
+
+    // b has no problem in the list either, but it was not saved.
+    let dropped = workspace.drop_fixed_snippets(&[]);
+
+    assert_eq!(dropped.snippets, 1);
+    let rows = screen(&mut workspace).join("\n");
+    assert!(rows.contains("b0"), "{rows}");
+}
+
+#[test]
+fn a_snippet_with_unsaved_changes_stays_even_when_its_problems_are_gone() {
+    let dir = folder();
+    let mut workspace = errors_of(vec![item(&dir, "a.txt", 0, 3), item(&dir, "b.txt", 0, 3)]);
+    screen(&mut workspace);
+    type_in_cursor(&mut workspace, "x");
+    save(&mut workspace, &dir.path().join("a.txt"));
+    type_in_cursor(&mut workspace, "y");
+
+    let dropped = workspace.drop_fixed_snippets(&[problem(&dir, "b.txt", 0)]);
+
+    assert_eq!(dropped.snippets, 0);
+}
+
+#[test]
+fn the_tab_closes_when_every_problem_in_it_is_fixed() {
+    let dir = folder();
+    let mut workspace = errors_of(vec![item(&dir, "a.txt", 0, 3)]);
+    screen(&mut workspace);
+    type_in_cursor(&mut workspace, "x");
+    save(&mut workspace, &dir.path().join("a.txt"));
+    let tabs = workspace.tab_count_for_test();
+
+    let dropped = workspace.drop_fixed_snippets(&[]);
+
+    assert_eq!(dropped.closed_tabs, 1);
+    assert_eq!(workspace.tab_count_for_test(), tabs - 1);
+}
+
+#[test]
+fn a_demo_tab_is_not_touched_by_a_save() {
+    let dir = folder();
+    let mut workspace = excerpt_of(vec![item(&dir, "a.txt", 0, 3), item(&dir, "b.txt", 0, 3)]);
+    screen(&mut workspace);
+    type_in_cursor(&mut workspace, "x");
+    save(&mut workspace, &dir.path().join("a.txt"));
+
+    assert!(!workspace.fixed_check_due(Instant::now()));
+    assert_eq!(workspace.drop_fixed_snippets(&[]).snippets, 0);
+}
+
+#[test]
+fn the_list_is_looked_at_every_so_often_and_only_for_a_while_after_a_save() {
+    let dir = folder();
+    let mut workspace = errors_of(vec![item(&dir, "a.txt", 0, 3), item(&dir, "b.txt", 0, 3)]);
+    screen(&mut workspace);
+    assert!(
+        !workspace.fixed_check_due(Instant::now()),
+        "nothing was saved"
+    );
+    type_in_cursor(&mut workspace, "x");
+    save(&mut workspace, &dir.path().join("a.txt"));
+
+    let now = Instant::now();
+    assert!(workspace.fixed_check_due(now));
+    assert!(!workspace.fixed_check_due(now + Duration::from_millis(100)));
+    assert!(workspace.fixed_check_due(now + Duration::from_millis(400)));
+    assert!(
+        !workspace.fixed_check_due(now + Duration::from_secs(120)),
+        "too long ago"
     );
 }

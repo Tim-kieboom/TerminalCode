@@ -73,6 +73,9 @@ impl Workspace {
         if !contains(pane.editor_area, column, row) {
             return Ok(());
         }
+        if self.open_file_at_title(index, column, row) {
+            return Ok(());
+        }
         self.focus_snippet_at(index, column, row);
         self.with_editor_in(index, on_text)
     }
