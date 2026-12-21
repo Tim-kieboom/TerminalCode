@@ -576,3 +576,10 @@ Group 3, moved to the post-0.1.0 backlog: auto-scroll while dragging (needs a re
 - [x] The excerpt tab (`docs/design.md`, "The excerpt tab"; the open parts are under "Excerpt tab" in `todo.md`): one tab with editable snippets of several documents; edits go into the real documents, undo is per document, `up` and `down` cross from one snippet to the next, a snippet is read lazily when it scrolls into view, a click makes a snippet the active one. "Excerpt: Refresh" makes the list again, "Excerpt: Open File" opens the whole file of a snippet
 - [x] "Excerpt: Open Errors": the problems the language servers have published, as snippets with context; fixed problems drop out on save
 - [x] "Git: Open Changes": every file changed against `HEAD` as snippets, the deleted lines drawn beside or above the new ones like the diff tab ("Excerpt: Toggle Split View"), and "Excerpt: Revert Hunk" to put the old lines back as one undoable edit
+
+## Release 0.29.0
+- [x] Version 0.29.0 (after 0.28.0, which was never published: everything of it is in this release, and the git history on top of it)
+- [x] The commit view (`docs/design.md`, "Changes button and commit history"): what a commit changed, as read-only snippets in one reused excerpt tab titled with the short hash and subject; the first parent for a merge, the empty tree for a root commit, the first 200 files and a note for the rest; "Git: Open Commit..." in the palette
+- [x] Plugin API 1.18 and 1.19: a plugin can open the changes view (`open_changes`), ask for a page of the log (`git_log`) and show a commit (`open_commit`). Git plugin 0.7.1: a Changes button, a click or `enter` on a file opens the changes view at that file, and a History button (`h`) lists the commits of the branch
+- [x] The excerpt tab scrolls by rows: through a snippet taller than the pane, with the wheel and with the cursor, without jumping
+- [x] An `[excerpt]` button on the title row of the Errors view opens the problems as an excerpt tab

@@ -39,7 +39,7 @@ impl Invocation {
     pub fn from_args(mut args: impl Iterator<Item = OsString>) -> Result<Self, CliError> {
         _ = args.next();
 
-        let mut recent = false;
+        let mut recent = false
         let mut paths = Vec::new();
         while let Some(arg) = args.next() {
             // Only a flag has to be text: a path may be any bytes.
