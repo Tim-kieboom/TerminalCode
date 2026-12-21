@@ -16,7 +16,7 @@ use crate::plugin_api::{MAX_OPEN_CALLS, Refusal, ToPlugin};
 
 /// A message for the plugin `to`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Outgoing 
+pub(super) struct Outgoing {
     pub to: Box<str>,
     pub message: ToPlugin,
 }
@@ -63,7 +63,7 @@ impl Calls {
         to: &str,
         method: String,
         payload: String,
-    ) -> Result<Outgoing, Refusal> 
+    ) -> Result<Outgoing, Refusal> {
         if to == caller {
             return Err(Refusal::BadArgument {
                 detail: "a plugin cannot call itself".to_owned(),

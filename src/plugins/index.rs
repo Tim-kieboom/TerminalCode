@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::manifest::{Host, at_least, is_id, is_newer};
-use super::tags::{self, Tag}
+use super::tags::{self, Tag};
 use crate::plugin_api::{Abi, AbiError};
 
 /// The index format this editor reads. A newer major is "update TerminalCode".
@@ -48,7 +48,7 @@ pub(crate) struct Entry {
     /// Where the module is.
     pub module: String,
     /// The SHA-256 of the module, in lower case hex.
-    pub sha256: String
+    pub sha256: String,
     /// The plugin API it needs.
     pub abi: String,
     /// The oldest TerminalCode it works with.
