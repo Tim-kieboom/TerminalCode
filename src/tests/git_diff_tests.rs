@@ -536,3 +536,113 @@ fn the_old_side_of_a_diff_is_colored_where_the_view_is_scrolled_to() {
 
     assert_eq!(color_of(&rig.terminal, "fn f99"), Some(KEYWORD));
 }
+
+// --- the commit view ---
+
+impl Rig {
+    /// Commits what is on the disk now, as `message`.
+    fn commit_working(&self, message: &str) {
+        git(&self.root(), &["add", "-A"]);
+        git(&self.root(), &["commit", "-q", "-m", message]);
+    }
+
+    /// Asks for the commit `rev` and handles events until the answer is in.
+    fn open_commit(&mut self, rev: &str) {
+        self.app.open_commit(rev, true);
+        self.pump_until("the commit", |event| {
+            matches!(event, Event::GitCommit { .. })
+        });
+    }
+}
+
+#[test]
+fn a_commit_is_shown_with_what_it_changed_and_cannot_be_edited() {
+    let mut rig = rig("alpha\nbeta\n", "alpha\nBETA\n");
+    rig.commit_working("second");
+
+    rig.open_commit("HEAD");
+
+    assert!(rig.app.state().workspace().active_is_excerpt());
+    let screen = rig.screen();
+    assert!(screen.contains("BETA"), "{screen}");
+    assert!(
+        screen.contains("beta"),
+        "the old line is on the left: {screen}"
+    );
+    assert!(
+        screen.contains("second"),
+        "the subject is in the tab: {screen}"
+    );
+    assert!(rig.app.state().editor().buffer().is_read_only());
+    // The file on the disk is not the commit's document.
+    assert_eq!(
+        std::fs::read_to_string(rig.root().join("a.txt")).unwrap(),
+        "alpha\nBETA\n"
+    );
+}
+
+#[test]
+fn another_commit_is_shown_in_the_same_tab() {
+    let mut rig = rig("alpha\nbeta\n", "alpha\nBETA\n");
+    rig.commit_working("second");
+    rig.open_commit("HEAD");
+    let tabs = rig.app.state().workspace().tab_count_for_test();
+
+    rig.open_commit("HEAD~1");
+
+    assert_eq!(rig.app.state().workspace().tab_count_for_test(), tabs);
+    let screen = rig.screen();
+    assert!(screen.contains("first"), "{screen}");
+    assert!(!screen.contains("BETA"), "{screen}");
+    assert!(screen.contains("beta"), "{screen}");
+}
+
+#[test]
+fn the_documents_of_the_commit_before_are_closed_when_another_is_shown() {
+    let mut rig = rig("alpha\nbeta\n", "alpha\nBETA\n");
+    rig.commit_working("second");
+    rig.open_commit("HEAD");
+    rig.screen();
+    let documents = rig.app.state().workspace().document_count();
+
+    rig.open_commit("HEAD~1");
+    rig.screen();
+    rig.open_commit("HEAD");
+    rig.screen();
+
+    assert_eq!(rig.app.state().workspace().document_count(), documents);
+}
+
+#[test]
+fn something_that_is_not_a_commit_is_said_and_opens_nothing() {
+    let mut rig = rig("alpha\n", "alpha\n");
+    let tabs = rig.app.state().workspace().tab_count_for_test();
+
+    rig.open_commit("nothing-like-it");
+
+    assert_eq!(rig.app.state().workspace().tab_count_for_test(), tabs);
+    assert!(
+        rig.said()
+            .iter()
+            .any(|text| text.contains("is not a commit")),
+        "{:?}",
+        rig.said()
+    );
+}
+
+#[test]
+fn both_sides_of_a_commit_are_colored_by_the_language_of_the_file() {
+    use super::highlight_tests::{KEYWORD, color_of};
+    let mut rig = rig_of(
+        "a.rs",
+        "fn old() {}\nfn keep() {}\n",
+        "fn new() {}\nfn keep() {}\n",
+    );
+    rig.commit_working("second");
+    rig.open_commit("HEAD");
+
+    rig.draw_colored();
+
+    assert_eq!(color_of(&rig.terminal, "fn old"), Some(KEYWORD));
+    assert_eq!(color_of(&rig.terminal, "fn new"), Some(KEYWORD));
+}

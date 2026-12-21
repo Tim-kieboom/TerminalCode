@@ -474,6 +474,7 @@ impl App {
             Action::ExcerptRefresh => self.refresh_excerpt(),
             Action::ExcerptOpenFile => self.open_excerpt_file(),
             Action::GitOpenChanges => self.ask_changes(),
+            Action::GitOpenCommit => self.ask_for_commit(),
             Action::ExcerptRevertHunk => self.revert_excerpt_hunk(),
             Action::ExcerptToggleSplit => self.toggle_excerpt_split(),
             Action::NextChange => self.jump_to_change(true),

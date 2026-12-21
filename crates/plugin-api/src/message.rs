@@ -86,6 +86,13 @@ pub enum ToPlugin {
         total: usize,
         entries: Vec<GitEntry>,
     },
+    /// The answer to [`FromPlugin::GitLog`]: the page of commits asked for, newest first.
+    /// `more` says whether the log goes on after them. Plugin API 1.19.
+    GitLog {
+        request: u64,
+        commits: Vec<GitCommit>,
+        more: bool,
+    },
     /// The saved text of the file in front in the editor, for a plugin with
     /// [`Capability::FilesText`], when the file is one of the plugin's `file_types`:
     /// sent when the tab in front changes, after the file is saved, and when the file
@@ -215,6 +222,23 @@ pub enum FromPlugin {
         offset: usize,
         limit: usize,
     },
+    /// Asks for a page of the log of the branch that is checked out (needs
+    /// [`Capability::GitRead`]): `limit` commits from `offset` (counted from 0, the newest).
+    /// A `limit` over [`MAX_LOG_PAGE`] is lowered to it. The answer is [`ToPlugin::GitLog`]
+    /// with the same `request`, or [`ToPlugin::Refused`] ([`Refusal::Failed`] with what git
+    /// said). Plugin API 1.19.
+    GitLog {
+        request: u64,
+        #[serde(default)]
+        offset: usize,
+        limit: usize,
+    },
+    /// Shows what a commit changed, in a tab of its own that cannot be edited (needs
+    /// [`Capability::EditorOpen`]): `hash` is a commit of the log, or anything else git
+    /// names a commit by. The answer is [`ToPlugin::Done`] when the tab is being made (git is
+    /// asked in the background; a message to the user says when it is not a commit).
+    /// Plugin API 1.19.
+    OpenCommit { request: u64, hash: String },
     /// Opens a file in the editor (needs [`Capability::EditorOpen`]): `path` is
     /// from the root of the repository, as in [`GitEntry::path`]. The answer is
     /// [`ToPlugin::Done`] or [`ToPlugin::Refused`]. With a `line` (counted from 1; and a
@@ -948,6 +972,34 @@ pub enum GitKind {
     Conflicted,
     #[serde(other)]
     Unknown,
+}
+
+/// One commit of the log ([`ToPlugin::GitLog`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct GitCommit {
+    /// The full hash.
+    pub hash: String,
+    pub subject: String,
+    pub author: String,
+    /// The day, as `2026-12-21`.
+    pub date: String,
+}
+
+impl GitCommit {
+    pub fn new(
+        hash: impl Into<String>,
+        subject: impl Into<String>,
+        author: impl Into<String>,
+        date: impl Into<String>,
+    ) -> Self {
+        Self {
+            hash: hash.into(),
+            subject: subject.into(),
+            author: author.into(),
+            date: date.into(),
+        }
+    }
 }
 
 /// One file in a [`GitSection`].

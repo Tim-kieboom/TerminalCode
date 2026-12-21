@@ -123,8 +123,13 @@ impl Git {
 
     /// The text of the file `relative` (a path from the root of the repository) in `HEAD`.
     pub(crate) fn head_text(&self, root: &Path, relative: &Path) -> Result<HeadText, GitError> {
-        let object = format!("HEAD:{}", slashed(relative));
-        let size = self.run(root, &["cat-file", "-s", &object])?;
+        self.object_text(root, &format!("HEAD:{}", slashed(relative)))
+    }
+
+    /// The text of a file as git names it (`rev:path`): [`HeadText::NotInHead`] when it is
+    /// not there.
+    pub(super) fn object_text(&self, root: &Path, object: &str) -> Result<HeadText, GitError> {
+        let size = self.run(root, &["cat-file", "-s", object])?;
         if !size.success {
             // 128: the file is not in `HEAD` (or there is no commit yet).
             return match size.code {
@@ -139,7 +144,7 @@ impl Git {
         if bytes > super::MAX_DIFF_BYTES {
             return Ok(HeadText::TooLarge);
         }
-        let shown = self.run(root, &["show", &object])?;
+        let shown = self.run(root, &["show", object])?;
         if !shown.success {
             return Err(failed("show", first_line(&shown.stderr)));
         }

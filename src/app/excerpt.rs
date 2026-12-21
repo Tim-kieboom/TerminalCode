@@ -58,6 +58,11 @@ impl App {
                 self.ask_changes();
                 return;
             }
+            Some(ExcerptSource::Commit) => {
+                self.state
+                    .notify("a commit does not change: nothing to refresh");
+                return;
+            }
             None => {
                 self.state.notify("this is not an excerpt tab");
                 return;

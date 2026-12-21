@@ -43,6 +43,7 @@ mod excerpt;
 mod formatting;
 mod git;
 mod git_changes;
+mod git_commit;
 mod git_diff;
 mod hover;
 mod lightbulb;
@@ -588,6 +589,15 @@ impl App {
                 result,
             } => self.git_head_answer(document, relative, head, open, reply, result),
             Event::GitChanges { files } => self.git_changes_answer(files),
+            Event::GitCommit {
+                result,
+                take_keyboard,
+            } => self.git_commit_answer(result, take_keyboard),
+            Event::GitLog {
+                plugin,
+                request,
+                result,
+            } => self.git_log_answer(&plugin, request, result),
             Event::PluginJob(job) => self.plugin_job_event(job),
             Event::RootSaved(result) => self.root_save_finished(result),
             Event::FilePasted { from, result } => self.file_pasted(&from, result),

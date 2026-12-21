@@ -75,6 +75,21 @@ pub(crate) enum Event {
     GitChanges {
         files: Vec<crate::git::changes::ChangedFile>,
     },
+    /// A page of the log a plugin asked for, or why git could not give it (see
+    /// `app/git_commit.rs`).
+    GitLog {
+        plugin: Box<str>,
+        request: u64,
+        result: Result<(Vec<crate::git::commit::LogEntry>, bool), String>,
+    },
+    /// What a commit changed, or why it cannot be shown (the commit view, see
+    /// `app/git_commit.rs`).
+    GitCommit {
+        result: Result<crate::git::commit::CommitDiff, String>,
+        /// Whether the keyboard goes to the tab (it was asked for by the user, not by a
+        /// plugin's list).
+        take_keyboard: bool,
+    },
     /// The index was fetched or an install moved on (see the plugin manager).
     PluginJob(crate::plugins::install::JobEvent),
     /// A save as root is over: it worked, or why not.

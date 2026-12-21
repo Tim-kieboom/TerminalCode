@@ -4,9 +4,9 @@
 //! not a change to the test.
 
 use crate::{
-    ActionDecl, Capability, DebugBuildStep, DebugConfig, DebugTarget, FromPlugin, GitEntry,
-    GitKind, GitSection, GitSummary, MAX_MESSAGE, Manifest, MessageError, Refusal, RunStream,
-    ToPlugin, WireButton, WireLine, WireMenuItem, WireSpan, WireView,
+    ActionDecl, Capability, DebugBuildStep, DebugConfig, DebugTarget, FromPlugin, GitCommit,
+    GitEntry, GitKind, GitSection, GitSummary, MAX_MESSAGE, Manifest, MessageError, Refusal,
+    RunStream, ToPlugin, WireButton, WireLine, WireMenuItem, WireSpan, WireView,
 };
 
 // --- ABI 1.0, as written ---
@@ -1452,6 +1452,56 @@ fn a_diff_is_asked_for_by_the_path_of_the_file() {
 fn the_changes_view_is_asked_for_with_nothing_but_the_request() {
     let wire = r#"{"type":"open_changes","request":5}"#;
     let message = FromPlugin::OpenChanges { request: 5 };
+
+    assert_eq!(message.to_bytes().unwrap(), wire.as_bytes());
+    assert_eq!(FromPlugin::from_bytes(wire.as_bytes()), Ok(message));
+}
+
+// --- plugin API 1.19: the log, and a commit's changes ---
+
+#[test]
+fn a_page_of_the_log_is_asked_for_by_offset_and_limit() {
+    let wire = r#"{"type":"git_log","request":3,"offset":200,"limit":200}"#;
+    let message = FromPlugin::GitLog {
+        request: 3,
+        offset: 200,
+        limit: 200,
+    };
+
+    assert_eq!(message.to_bytes().unwrap(), wire.as_bytes());
+    assert_eq!(FromPlugin::from_bytes(wire.as_bytes()), Ok(message));
+    // The first page needs no offset.
+    let first = FromPlugin::from_bytes(br#"{"type":"git_log","request":1,"limit":50}"#);
+    assert_eq!(
+        first,
+        Ok(FromPlugin::GitLog {
+            request: 1,
+            offset: 0,
+            limit: 50
+        })
+    );
+}
+
+#[test]
+fn the_log_comes_back_as_commits_and_whether_there_are_more() {
+    let wire = r#"{"type":"git_log","request":3,"commits":[{"hash":"abc","subject":"s","author":"a","date":"2026-12-21"}],"more":true}"#;
+    let message = ToPlugin::GitLog {
+        request: 3,
+        commits: vec![GitCommit::new("abc", "s", "a", "2026-12-21")],
+        more: true,
+    };
+
+    assert_eq!(message.to_bytes().unwrap(), wire.as_bytes());
+    assert_eq!(ToPlugin::from_bytes(wire.as_bytes()), Ok(message));
+}
+
+#[test]
+fn a_commit_is_opened_by_its_hash() {
+    let wire = r#"{"type":"open_commit","request":4,"hash":"abc123"}"#;
+    let message = FromPlugin::OpenCommit {
+        request: 4,
+        hash: "abc123".into(),
+    };
 
     assert_eq!(message.to_bytes().unwrap(), wire.as_bytes());
     assert_eq!(FromPlugin::from_bytes(wire.as_bytes()), Ok(message));

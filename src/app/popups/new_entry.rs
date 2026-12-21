@@ -209,6 +209,7 @@ impl App {
                     .ok_or_else(|| EntryError::NotAPlace(prompt.name().trim().to_owned()))?;
                 self.go_to_place(place);
             }
+            Purpose::OpenCommit => self.open_commit(prompt.name().trim(), true),
             Purpose::RenameSymbol { .. } => self.submit_rename(prompt.name())?,
             Purpose::NewTheme { template } => self.make_theme(template, prompt.name())?,
             Purpose::OpenFile => self.open_typed_file(prompt.dir(), prompt.name())?,

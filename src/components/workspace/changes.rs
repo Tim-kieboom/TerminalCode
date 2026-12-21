@@ -3,8 +3,9 @@
 
 use std::sync::Arc;
 
-use super::{ExcerptItem, LineChange};
+use super::{ExcerptItem, LineChange, Snapshot};
 use crate::git::changes::{ChangedBlock, ChangedFile, What};
+use crate::git::commit::CommitFile;
 
 impl super::Workspace {
     /// The text of every open document that has a file and unsaved changes, by path.
@@ -34,6 +35,29 @@ pub(crate) struct ChangeList {
     pub(crate) items: Vec<ExcerptItem>,
     /// How many files could not be compared (not text, too large, unreadable).
     pub(crate) skipped: usize,
+}
+
+/// The snippets for the files of a commit: the same as for the changes against `HEAD`, except
+/// that the new text is the file as the commit has it (a document of its own that cannot be
+/// edited) and there is nothing to revert.
+pub(crate) fn commit_items(files: &[CommitFile]) -> ChangeList {
+    let changed: Vec<ChangedFile> = files.iter().map(CommitFile::changed).collect();
+    let mut list = change_items(&changed);
+    for item in &mut list.items {
+        item.changes.clear();
+        if item.deleted {
+            continue;
+        }
+        let text = files
+            .iter()
+            .find(|file| file.path == item.path)
+            .and_then(|file| file.text.clone());
+        item.snapshot = text.map(|text| Snapshot {
+            title: item.path.display().to_string(),
+            text,
+        });
+    }
+    list
 }
 
 /// The snippets for `files`, in the order of the files.

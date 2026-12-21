@@ -32,6 +32,7 @@ use crate::components::editor::render as editor_render;
 use crate::components::editor::{EditorRef, Motion, Scroll, ViewState, display_name};
 use crate::git::Side as DiffSide;
 use crate::ids::DocumentId;
+use crate::syntax::DocumentSyntax;
 use crate::ui::ComponentKind;
 use crate::ui::pane_frame::{BorderStyle, FrameSpec, PaneFrame, Side, Title};
 use crate::ui::theme::Theme;
@@ -82,6 +83,17 @@ pub(crate) struct ExcerptItem {
     /// The file is gone from the disk: the snippet is `above` alone, there is no document and
     /// the cursor never goes there.
     pub(crate) deleted: bool,
+    /// The text the snippet is made of when it is not a file on the disk (a file as a commit
+    /// had it): a read-only document of its own, with no path.
+    pub(crate) snapshot: Option<Snapshot>,
+}
+
+/// A file as it was at some point of its history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Snapshot {
+    /// What the title line calls the file.
+    pub(crate) title: String,
+    pub(crate) text: Arc<str>,
 }
 
 /// A stretch of the lines of a snippet that replaced lines of the old text.
@@ -104,6 +116,8 @@ pub(crate) enum ExcerptSource {
     Errors,
     /// The files changed against `HEAD`.
     Changes,
+    /// What one commit changed (read-only).
+    Commit,
 }
 
 impl ExcerptSource {
@@ -112,6 +126,7 @@ impl ExcerptSource {
             Self::Demo => "Excerpts",
             Self::Errors => "Errors",
             Self::Changes => "Changes",
+            Self::Commit => "Commit",
         }
     }
 }
@@ -123,6 +138,9 @@ pub(super) struct ExcerptTab {
     snippets: Vec<Snippet>,
     /// The snippet the cursor is in; its document and view are the tab's own.
     active: usize,
+    /// What the tab is called when that is not the source's name and the number of snippets (a
+    /// commit: its hash and subject).
+    title: Option<String>,
     /// The first snippet drawn.
     first: usize,
     /// How many rows of the body of the first snippet are scrolled off (its title line stays
@@ -425,6 +443,7 @@ impl Workspace {
             source,
             snippets,
             active: first,
+            title: None,
             first: 0,
             inner: 0,
             heights: Vec::new(),
@@ -457,13 +476,25 @@ impl Workspace {
         if item.deleted {
             return Err(format!("{} is gone from the disk", item.path.display()));
         }
-        let document = match self.document_of_path(&item.path) {
-            Some(document) => document,
-            None => {
-                let buffer = Buffer::open(&item.path)
-                    .map_err(|error| format!("{}: {error}", item.path.display()))?;
-                self.add_document(buffer)
+        let document = match &item.snapshot {
+            // Not the file on the disk: a document of its own that nothing can change.
+            Some(snapshot) => {
+                let buffer = Buffer::defaults_copy(&snapshot.text, snapshot.title.clone());
+                let document = self.add_document(buffer);
+                if let Some(opened) = self.documents.get_mut(&document) {
+                    opened.syntax = DocumentSyntax::new(u64::from(document.number()))
+                        .with_language_of(&item.path);
+                }
+                document
             }
+            None => match self.document_of_path(&item.path) {
+                Some(document) => document,
+                None => {
+                    let buffer = Buffer::open(&item.path)
+                        .map_err(|error| format!("{}: {error}", item.path.display()))?;
+                    self.add_document(buffer)
+                }
+            },
         };
         let buffer = &self.documents[&document].buffer;
         let last = buffer.len_lines().saturating_sub(1);
@@ -480,6 +511,33 @@ impl Workspace {
             view,
             version: buffer.version(),
         })
+    }
+
+    /// Shows the commit view: the tab there is is made again with `items` (another commit may
+    /// be shown in it), else a new one is opened, split like a diff. `title` is what the tab is
+    /// called.
+    pub(crate) fn show_commit(
+        &mut self,
+        title: String,
+        items: Vec<ExcerptItem>,
+    ) -> Result<(), String> {
+        match self.refresh_excerpt_of(ExcerptSource::Commit, items.clone()) {
+            Some(result) => result?,
+            None => {
+                self.open_excerpt(ExcerptSource::Commit, items)?;
+                self.set_excerpt_split(true);
+            }
+        }
+        let pane = self.focused_pane_mut();
+        let active = pane.active;
+        if let Some(excerpt) = pane
+            .tabs
+            .get_mut(active)
+            .and_then(|tab| tab.excerpt.as_deref_mut())
+        {
+            excerpt.title = Some(title);
+        }
+        Ok(())
     }
 
     /// The changes view, if there is one: puts the cursor in the first snippet of `path` and
@@ -1504,5 +1562,8 @@ fn frames() -> (PaneFrame, PaneFrame) {
 
 /// What the title of an excerpt tab says.
 pub(super) fn excerpt_title(excerpt: &ExcerptTab) -> String {
+    if let Some(title) = &excerpt.title {
+        return title.clone();
+    }
     format!("{} ({})", excerpt.source.name(), excerpt.len())
 }

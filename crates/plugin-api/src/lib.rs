@@ -19,9 +19,9 @@ pub use manifest::{
     Thread, Transport, platform, system,
 };
 pub use message::{
-    ActionDecl, Capability, DebugBuildStep, DebugConfig, DebugTarget, FromPlugin, GitEntry,
-    GitKind, GitSection, GitSummary, MessageError, Refusal, RunStream, ToPlugin, WireButton,
-    WireLine, WireMenuItem, WireSpan, WireView,
+    ActionDecl, Capability, DebugBuildStep, DebugConfig, DebugTarget, FromPlugin, GitCommit,
+    GitEntry, GitKind, GitSection, GitSummary, MessageError, Refusal, RunStream, ToPlugin,
+    WireButton, WireLine, WireMenuItem, WireSpan, WireView,
 };
 pub use plugin::Plugin;
 pub use run::{PatternError, RunPattern, allows, parse_all};
@@ -47,6 +47,9 @@ pub const MAX_FILE_TEXT: usize = 1024 * 1024;
 
 /// The most entries one page of [`ToPlugin::GitEntries`] has.
 pub const MAX_PAGE: usize = 500;
+
+/// The most commits one page of [`ToPlugin::GitLog`] has.
+pub const MAX_LOG_PAGE: usize = 200;
 
 /// The most calls one plugin may have open at once ([`FromPlugin::Call`] that is not
 /// answered to the last part, cancelled or failed); a call over it is refused as

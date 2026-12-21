@@ -91,6 +91,8 @@ pub(crate) enum Purpose {
     GoToLine {
         lines: usize,
     },
+    /// A commit (a hash, a branch, `HEAD~2`) to show what it changed.
+    OpenCommit,
     /// A path of a file to open as a tab.
     OpenFile,
     /// A path of a folder to open as the project, by starting again in it.
@@ -197,6 +199,11 @@ impl NamePrompt {
     /// lines.
     pub(crate) fn go_to_line(lines: usize) -> Self {
         Self::with(Purpose::GoToLine { lines }, PathBuf::new(), String::new())
+    }
+
+    /// Asks for a commit to show, starting from `HEAD`.
+    pub(crate) fn open_commit() -> Self {
+        Self::with(Purpose::OpenCommit, PathBuf::new(), "HEAD".to_owned())
     }
 
     /// Asks for the new name of the symbol called `old`, starting from `start`.
@@ -331,6 +338,7 @@ impl NamePrompt {
             Purpose::GoToLine { lines } => format!(" Go to line (1-{lines}, or line:column) "),
             Purpose::NewTheme { template } => format!(" New theme from {template}: name "),
             Purpose::RenameSymbol { old } => format!(" Rename {old} to "),
+            Purpose::OpenCommit => " Open commit (a hash, a branch, HEAD~2) ".to_owned(),
             Purpose::OpenFile => {
                 " Open file (a path; tab completes, ~ is your home folder) ".to_owned()
             }

@@ -128,6 +128,21 @@ pub(crate) enum Notice {
         request: u64,
         path: String,
     },
+    /// A plugin with the capability asked for a page of the log. The app asks git and answers
+    /// the plugin with [`Runtime::send`].
+    GitLog {
+        plugin: Box<str>,
+        request: u64,
+        offset: usize,
+        limit: usize,
+    },
+    /// A plugin with the capability asked to show what a commit changed. The app starts it and
+    /// answers the plugin with [`Runtime::send`].
+    OpenCommit {
+        plugin: Box<str>,
+        request: u64,
+        hash: String,
+    },
     /// A plugin with the capability asked for the changes view. The app starts it and
     /// answers the plugin with [`Runtime::send`].
     OpenChanges { plugin: Box<str>, request: u64 },
@@ -861,7 +876,9 @@ impl Host {
                 continue;
             }
             let (id, needs, needs_git) = match &request {
-                FromPlugin::GitEntries { request, .. } => (*request, Capability::GitRead, true),
+                FromPlugin::GitEntries { request, .. } | FromPlugin::GitLog { request, .. } => {
+                    (*request, Capability::GitRead, true)
+                }
                 FromPlugin::GitStage { request, .. }
                 | FromPlugin::GitUnstage { request, .. }
                 | FromPlugin::GitDiscard { request, .. }
@@ -874,7 +891,10 @@ impl Host {
                 | FromPlugin::GitCancel { request } => (*request, Capability::GitRemote, true),
                 FromPlugin::OpenFile { request, .. }
                 | FromPlugin::OpenDiff { request, .. }
-                | FromPlugin::OpenChanges { request } => (*request, Capability::EditorOpen, false),
+                | FromPlugin::OpenChanges { request }
+                | FromPlugin::OpenCommit { request, .. } => {
+                    (*request, Capability::EditorOpen, false)
+                }
                 _ => continue,
             };
             let reply = if !grants.contains(&needs) {
@@ -1171,6 +1191,28 @@ impl Host {
                 plugin: plugin.into(),
                 request,
                 path,
+            });
+            return None;
+        }
+        if let FromPlugin::OpenCommit { request, hash } = request {
+            (self.notify)(Notice::OpenCommit {
+                plugin: plugin.into(),
+                request,
+                hash,
+            });
+            return None;
+        }
+        if let FromPlugin::GitLog {
+            request,
+            offset,
+            limit,
+        } = request
+        {
+            (self.notify)(Notice::GitLog {
+                plugin: plugin.into(),
+                request,
+                offset,
+                limit: limit.min(crate::plugin_api::MAX_LOG_PAGE),
             });
             return None;
         }

@@ -141,6 +141,17 @@ impl App {
                 path,
             } => self.plugin_open_diff_in_changes(&plugin, request, &path),
             Notice::OpenChanges { plugin, request } => self.plugin_open_changes(&plugin, request),
+            Notice::GitLog {
+                plugin,
+                request,
+                offset,
+                limit,
+            } => self.plugin_git_log(&plugin, request, offset, limit),
+            Notice::OpenCommit {
+                plugin,
+                request,
+                hash,
+            } => self.plugin_open_commit(&plugin, request, &hash),
         }
         self.needs_redraw = true;
     }

@@ -27,10 +27,10 @@ use crate::syntax::worker::Key as SyntaxKey;
 
 use bulk::ClosedTab;
 pub(crate) use bulk::{CloseMany, CloseScope, SaveAll};
-pub(crate) use changes::change_items;
+pub(crate) use changes::{change_items, commit_items};
 pub(crate) use diff::{ChangeJump, too_large};
 pub(crate) use disk::{DiskEvent, LspDocument, SaveOutcome};
-pub(crate) use excerpt::{ExcerptItem, ExcerptSource, LineChange};
+pub(crate) use excerpt::{ExcerptItem, ExcerptSource, LineChange, Snapshot};
 pub(crate) use panes::neighbor_score;
 pub(crate) use recovery::Opened;
 pub(crate) use tree::Divider;

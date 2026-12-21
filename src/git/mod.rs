@@ -30,6 +30,7 @@ pub(crate) const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
 mod actions;
 mod align;
 pub(crate) mod changes;
+pub(crate) mod commit;
 mod diff;
 pub(crate) use diff::{Block as LineBlock, blocks as line_blocks};
 mod lines;

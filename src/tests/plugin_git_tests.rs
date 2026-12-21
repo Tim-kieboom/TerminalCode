@@ -561,6 +561,73 @@ fn a_file_is_opened_from_the_project_when_there_is_no_repository() {
     assert_eq!(open_file_name(&rig).as_deref(), Some("a.txt"));
 }
 
+// --- the log and a commit ---
+
+#[test]
+fn a_plugin_that_may_read_gets_a_page_of_the_log_and_whether_there_is_more() {
+    let mut rig = rig();
+    let root = rig.root();
+    std::fs::write(root.join("a.txt"), "alpha\nsecond\n").unwrap();
+    git(&root, &["commit", "-q", "-a", "-m", "the second one"]);
+    rig.load(
+        asking(r#"{"type":"git_log","request":7,"offset":0,"limit":1}"#),
+        READ,
+    );
+
+    let answer = rig.ask(r#""type":"git_log""#);
+
+    assert!(answer.contains(r#""subject":"the second one""#), "{answer}");
+    assert!(!answer.contains(r#""subject":"first""#), "{answer}");
+    assert!(answer.contains(r#""more":true"#), "{answer}");
+    assert!(answer.contains(r#""author":"Test""#), "{answer}");
+}
+
+#[test]
+fn the_next_page_of_the_log_starts_where_the_last_one_ended() {
+    let mut rig = rig();
+    let root = rig.root();
+    std::fs::write(root.join("a.txt"), "alpha\nsecond\n").unwrap();
+    git(&root, &["commit", "-q", "-a", "-m", "the second one"]);
+    rig.load(
+        asking(r#"{"type":"git_log","request":7,"offset":1,"limit":5}"#),
+        READ,
+    );
+
+    let answer = rig.ask(r#""type":"git_log""#);
+
+    assert!(answer.contains(r#""subject":"first""#), "{answer}");
+    assert!(!answer.contains("the second one"), "{answer}");
+    assert!(answer.contains(r#""more":false"#), "{answer}");
+}
+
+#[test]
+fn the_log_is_not_given_to_a_plugin_that_may_not_read() {
+    let mut rig = rig();
+    rig.load(
+        asking(r#"{"type":"git_log","request":7,"limit":5}"#),
+        &[Capability::GitWrite],
+    );
+
+    let answer = rig.ask(r#""type":"refused""#);
+
+    assert!(answer.contains(r#""capability":"git.read""#), "{answer}");
+}
+
+#[test]
+fn a_plugin_that_may_open_files_shows_a_commit_and_is_told_it_started() {
+    let mut rig = rig();
+    rig.load(
+        asking(r#"{"type":"open_commit","request":12,"hash":"HEAD"}"#),
+        OPEN,
+    );
+
+    let answer = rig.ask(r#"{"type":"done","request":12}"#);
+
+    assert_eq!(answer, r#"{"type":"done","request":12}"#);
+    rig.wait_until("the commit view", in_changes);
+    assert!(rig.app.state().editor().buffer().is_read_only());
+}
+
 // --- the changes view ---
 
 const CHANGES: &str = r#"{"type":"open_changes","request":11}"#;

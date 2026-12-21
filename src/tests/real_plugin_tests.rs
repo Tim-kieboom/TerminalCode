@@ -355,6 +355,28 @@ fn down_and_enter_open_the_changes_at_the_next_file_and_the_keyboard_stays_in_th
 
 #[test]
 #[ignore = "needs the module built for wasm32"]
+fn h_lists_the_commits_and_enter_opens_one_while_the_keyboard_stays_in_the_pane() {
+    let mut rig = started();
+    rig.wait_until("the files", |rig| rig.has_row("U b.txt"));
+
+    rig.press(KeyCode::Char('h'));
+    rig.wait_until("the commits", |rig| {
+        rig.rows().iter().any(|row| row.contains(" first "))
+    });
+    rig.press(KeyCode::Enter);
+
+    rig.wait_until("the commit view", |rig| {
+        rig.app.state().workspace().active_is_excerpt()
+    });
+    assert_eq!(rig.app.state().focus(), Focus::Plugin);
+    assert!(
+        rig.rows().iter().any(|row| row.contains(" first ")),
+        "the list is still there"
+    );
+}
+
+#[test]
+#[ignore = "needs the module built for wasm32"]
 fn esc_gives_the_keyboard_back_to_the_editor() {
     let mut rig = started();
 

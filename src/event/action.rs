@@ -283,6 +283,8 @@ pub(crate) enum Action {
     ExcerptOpenFile,
     /// Opens the changes view: every file changed against `HEAD`, as snippets.
     GitOpenChanges,
+    /// Asks for a commit (a hash, a branch, `HEAD~2`) and shows what it changed, read-only.
+    GitOpenCommit,
     /// Puts back the old lines of the change the cursor is at, in the changes view.
     ExcerptRevertHunk,
     /// Draws the snippets of the excerpt tab in front with the old text on the left, or not.
@@ -559,6 +561,7 @@ impl Action {
             Self::ExcerptRefresh => "Excerpt: Refresh",
             Self::ExcerptOpenFile => "Excerpt: Open File",
             Self::GitOpenChanges => "Git: Open Changes",
+            Self::GitOpenCommit => "Git: Open Commit...",
             Self::ExcerptRevertHunk => "Excerpt: Revert Hunk",
             Self::ExcerptToggleSplit => "Excerpt: Toggle Split View",
             Self::NextChange => "Git: Next Change",
@@ -739,6 +742,7 @@ impl Action {
             Self::ExcerptRefresh,
             Self::ExcerptOpenFile,
             Self::GitOpenChanges,
+            Self::GitOpenCommit,
             Self::ExcerptRevertHunk,
             Self::ExcerptToggleSplit,
             Self::NextChange,
