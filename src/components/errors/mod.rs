@@ -157,15 +157,16 @@ pub(crate) fn sort(rows: &mut [ErrorRow]) {
 /// What the button on the title row says.
 pub(crate) const COPY_BUTTON: &str = " [copy] ";
 
-/// Where `[copy]` goes on the title row of the view `placement`: at the right end, when the
-/// title or the tabs leave room for it.
-pub(crate) fn copy_button_rect(placement: &crate::ui::layout::Placement) -> Option<Rect> {
+/// What the button that opens the problems as an excerpt tab says.
+pub(crate) const EXCERPT_BUTTON: &str = " [excerpt] ";
+
+/// The title row of the view `placement` as its row, the column its title or tabs end at and the
+/// column the buttons may go up to; none when the frame has no title.
+fn title_row(placement: &crate::ui::layout::Placement) -> Option<(u16, u16, u16)> {
     if !placement.frame.shows_title() {
         return None;
     }
     let (row, from, to) = placement.frame.tab_row(placement.area);
-    let width = COPY_BUTTON.len() as u16;
-    let x = to.checked_sub(width)?;
     let used = match crate::ui::bar::tab_rects(placement).last() {
         Some((rect, _)) => rect.right(),
         None => {
@@ -173,6 +174,28 @@ pub(crate) fn copy_button_rect(placement: &crate::ui::layout::Placement) -> Opti
             from + title.map_or(0, |title| title.chars().count() as u16 + 2)
         }
     };
+    Some((row, used, to))
+}
+
+/// Where `[copy]` goes on the title row of the view `placement`: at the right end, when the
+/// title or the tabs leave room for it.
+pub(crate) fn copy_button_rect(placement: &crate::ui::layout::Placement) -> Option<Rect> {
+    let (row, used, to) = title_row(placement)?;
+    let width = COPY_BUTTON.len() as u16;
+    let x = to.checked_sub(width)?;
+    (x > used).then_some(Rect::new(x, row, width, 1))
+}
+
+/// Where `[excerpt]` goes: just left of `[copy]` (at the right end when that has no room), when
+/// the title or the tabs leave room for it.
+pub(crate) fn excerpt_button_rect(placement: &crate::ui::layout::Placement) -> Option<Rect> {
+    let (row, used, to) = title_row(placement)?;
+    let right = match copy_button_rect(placement) {
+        Some(copy) => copy.x,
+        None => to,
+    };
+    let width = EXCERPT_BUTTON.len() as u16;
+    let x = right.checked_sub(width)?;
     (x > used).then_some(Rect::new(x, row, width, 1))
 }
 
@@ -207,6 +230,8 @@ pub(crate) struct ErrorsView {
     selection: Selection,
     /// Where `[copy]` is on the title row, as of the last draw.
     copy_button: Option<Rect>,
+    /// Where `[excerpt]` is on the title row, as of the last draw.
+    excerpt_button: Option<Rect>,
 }
 
 impl ErrorsView {
@@ -290,6 +315,21 @@ impl ErrorsView {
 
     pub(crate) fn copy_button(&self) -> Option<Rect> {
         self.copy_button
+    }
+
+    /// Where `[excerpt]` is, to be drawn and clicked; set when the view is laid out.
+    pub(crate) fn set_excerpt_button(&mut self, button: Option<Rect>) {
+        self.excerpt_button = button;
+    }
+
+    pub(crate) fn excerpt_button(&self) -> Option<Rect> {
+        self.excerpt_button
+    }
+
+    /// Whether a screen cell is on `[excerpt]`.
+    pub(crate) fn on_excerpt_button(&self, column: u16, row: u16) -> bool {
+        self.excerpt_button
+            .is_some_and(|button| button.contains(ratatui::layout::Position::new(column, row)))
     }
 
     /// Whether a screen cell is on `[copy]`.

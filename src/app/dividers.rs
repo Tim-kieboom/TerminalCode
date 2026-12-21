@@ -76,7 +76,8 @@ impl App {
                 .iter()
                 .any(|(rect, _)| rect.contains(ratatui::layout::Position::new(column, row)))
                 || (placement.kind == ComponentKind::Errors
-                    && self.state.errors().on_copy_button(column, row));
+                    && (self.state.errors().on_copy_button(column, row)
+                        || self.state.errors().on_excerpt_button(column, row)));
             let held = match edge {
                 ResizeEdge::Right => {
                     column + 1 == area.right() && row >= area.y && row < area.bottom()

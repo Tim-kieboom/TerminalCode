@@ -135,6 +135,7 @@ fn prepare_component(state: &mut AppState, placement: &Placement) {
             errors.reconcile(&rows);
             errors.prepare(placement.area, body, rows.len());
             errors.set_copy_button(crate::components::errors::copy_button_rect(placement));
+            errors.set_excerpt_button(crate::components::errors::excerpt_button_rect(placement));
         }
         ComponentKind::Debug => {
             let data = state.debug();

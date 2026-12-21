@@ -115,6 +115,14 @@ impl App {
         self.state.errors_mut().reconcile(&rows);
         match event.kind {
             MouseEventKind::Down(MouseButton::Left)
+                if self
+                    .state
+                    .errors()
+                    .on_excerpt_button(event.column, event.row) =>
+            {
+                self.open_excerpt_errors();
+            }
+            MouseEventKind::Down(MouseButton::Left)
                 if self.state.errors().on_copy_button(event.column, event.row) =>
             {
                 self.copy_selected_error(CopyKind::Full);

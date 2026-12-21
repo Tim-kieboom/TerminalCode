@@ -402,6 +402,62 @@ fn the_copy_button_does_nothing_while_no_problem_is_selected() {
     );
 }
 
+impl Rig {
+    /// A press on the `[excerpt]` button of the view.
+    fn click_excerpt(&mut self) {
+        let button = self
+            .app
+            .state()
+            .errors()
+            .excerpt_button()
+            .expect("the button is on the title row");
+        self.mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            button.x + 1,
+            button.y,
+        );
+    }
+}
+
+#[test]
+fn the_excerpt_button_opens_the_problems_as_an_excerpt_tab() {
+    let mut rig = rig();
+    rig.show();
+    assert!(!rig.app.state().workspace().active_is_excerpt());
+
+    rig.click_excerpt();
+
+    assert!(rig.app.state().workspace().active_is_excerpt());
+}
+
+#[test]
+fn the_excerpt_button_is_left_of_the_copy_button_and_the_two_do_not_overlap() {
+    let mut rig = rig();
+    rig.show();
+    rig.draw();
+
+    let errors = rig.app.state().errors();
+    let (excerpt, copy) = (
+        errors.excerpt_button().expect("room"),
+        errors.copy_button().expect("room"),
+    );
+
+    assert_eq!(excerpt.y, copy.y);
+    assert!(excerpt.right() <= copy.x, "{excerpt:?} {copy:?}");
+}
+
+#[test]
+fn the_excerpt_button_is_drawn_and_a_click_on_copy_does_not_open_the_tab() {
+    let mut rig = rig();
+    rig.show();
+
+    let screen = rig.draw();
+    rig.click_copy();
+
+    assert!(screen.contains("[excerpt]"), "{screen}");
+    assert!(!rig.app.state().workspace().active_is_excerpt());
+}
+
 #[test]
 fn the_button_is_drawn_on_the_title_row_of_the_view() {
     let mut rig = rig();

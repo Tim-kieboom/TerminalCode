@@ -3,7 +3,7 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::{COPY_BUTTON, ErrorRow, ErrorsView};
+use super::{COPY_BUTTON, EXCERPT_BUTTON, ErrorRow, ErrorsView};
 use crate::app::state::{AppState, Focus};
 use crate::components::editor::render::slot_of;
 use crate::ui::layout::Placement;
@@ -34,6 +34,15 @@ impl ErrorsView {
                 None => style.add_modifier(Modifier::DIM),
             };
             frame.render_widget(Paragraph::new(COPY_BUTTON).style(style), button);
+        }
+
+        // Always usable: with no problems it says so.
+        if let Some(button) = self.excerpt_button() {
+            let style = theme.style(placement.frame.title_slot());
+            frame.render_widget(
+                Paragraph::new(EXCERPT_BUTTON).style(style.add_modifier(Modifier::BOLD)),
+                button,
+            );
         }
 
         if rows.is_empty() {

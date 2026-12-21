@@ -313,6 +313,26 @@ fn the_button_is_at_the_right_end_of_the_title_row_when_there_is_room() {
     );
 }
 
+#[test]
+fn the_excerpt_button_is_left_of_the_copy_button_and_goes_when_there_is_no_room() {
+    use crate::ui::layout::Placement;
+    let placement = |width| Placement::new(ComponentKind::Errors, Rect::new(0, 10, width, 6));
+
+    let wide = placement(60);
+    let (excerpt, copy) = (
+        excerpt_button_rect(&wide).expect("room"),
+        copy_button_rect(&wide).expect("room"),
+    );
+    assert_eq!(excerpt.right(), copy.x);
+    assert_eq!(excerpt.y, copy.y);
+    // Room for `[copy]` but not for both: the one that is left is `[copy]`.
+    let narrow = (12..60)
+        .map(placement)
+        .find(|placement| copy_button_rect(placement).is_some())
+        .expect("a width with room for one");
+    assert_eq!(excerpt_button_rect(&narrow), None);
+}
+
 fn issue(file: &str, line: usize, severity: Severity, message: &str) -> Problem {
     Problem {
         path: file.into(),
