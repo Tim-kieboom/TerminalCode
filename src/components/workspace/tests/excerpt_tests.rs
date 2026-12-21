@@ -372,7 +372,7 @@ fn every_snippet_has_a_line_above_it_with_the_name_of_its_file_whatever_the_layo
 }
 
 #[test]
-fn the_wheel_scrolls_the_snippets_and_the_cursor_moving_brings_it_back() {
+fn the_wheel_scrolls_by_rows_and_the_cursor_moving_brings_it_back() {
     let dir = folder();
     let mut workspace = excerpt_of(vec![
         item(&dir, "a.txt", 0, 8),
@@ -382,10 +382,15 @@ fn the_wheel_scrolls_the_snippets_and_the_cursor_moving_brings_it_back() {
     let rows = draw(&mut workspace, 10);
     assert!(row_of(&rows, "a0").is_some() && row_of(&rows, "b0").is_none());
 
+    // A notch is three rows: the first lines of `a` go, its title stays.
     assert!(workspace.scroll_excerpt_at(5, 5, 1));
     let rows = draw(&mut workspace, 10);
     assert!(row_of(&rows, "a0").is_none(), "{rows:?}");
-    assert!(row_of(&rows, "b0").is_some(), "{rows:?}");
+    assert!(row_of(&rows, "a3").is_some(), "{rows:?}");
+    assert!(
+        rows[1].contains("a.txt"),
+        "the title stays on top: {rows:?}"
+    );
 
     assert!(workspace.scroll_excerpt_at(5, 5, -1));
     let rows = draw(&mut workspace, 10);
@@ -398,6 +403,69 @@ fn the_wheel_scrolls_the_snippets_and_the_cursor_moving_brings_it_back() {
     assert!(
         row_of(&rows, "a0").is_some(),
         "the cursor is back in view: {rows:?}"
+    );
+}
+
+/// A folder with `a.txt` (lines `a0` to `a59`) and `b.txt` (`b0` to `b9`).
+fn tall_folder() -> TempDir {
+    let dir = folder();
+    let text: String = (0..60).map(|line| format!("a{line}\n")).collect();
+    fs::write(dir.path().join("a.txt"), text).unwrap();
+    dir
+}
+
+#[test]
+fn the_wheel_goes_through_a_snippet_taller_than_the_pane_row_by_row() {
+    let dir = tall_folder();
+    let mut workspace = excerpt_of(vec![item(&dir, "a.txt", 0, 60), item(&dir, "b.txt", 0, 5)]);
+    let rows = draw(&mut workspace, 12);
+    assert!(row_of(&rows, "a0").is_some() && row_of(&rows, "a30").is_none());
+
+    for _ in 0..10 {
+        workspace.scroll_excerpt_at(5, 5, 1);
+    }
+    let rows = draw(&mut workspace, 12);
+    assert!(row_of(&rows, "a30").is_some(), "{rows:?}");
+    assert!(row_of(&rows, "a0 ").is_none(), "{rows:?}");
+    assert!(
+        rows[1].contains("a.txt (1-60)"),
+        "the title stays: {rows:?}"
+    );
+    // No notch skipped a line: the lines shown are next to each other.
+    let first = rows.iter().find_map(|row| row.trim().strip_prefix("31 a"));
+    assert_eq!(first, Some("30"), "{rows:?}");
+
+    for _ in 0..10 {
+        workspace.scroll_excerpt_at(5, 5, 1);
+    }
+    let rows = draw(&mut workspace, 12);
+    assert!(row_of(&rows, "b0").is_some(), "past the end of a: {rows:?}");
+
+    workspace.scroll_excerpt_at(5, 5, -1);
+    let rows = draw(&mut workspace, 12);
+    assert!(
+        row_of(&rows, "a59").is_some(),
+        "back into a at its end: {rows:?}"
+    );
+    assert!(row_of(&rows, "b0").is_some(), "{rows:?}");
+}
+
+#[test]
+fn the_cursor_going_down_a_tall_snippet_keeps_the_view_where_it_scrolled_to() {
+    let dir = tall_folder();
+    let mut workspace = excerpt_of(vec![item(&dir, "a.txt", 0, 60), item(&dir, "b.txt", 0, 5)]);
+    draw(&mut workspace, 12);
+
+    for _ in 0..30 {
+        press(&mut workspace, Motion::Down);
+    }
+    let first = draw(&mut workspace, 12);
+    let second = draw(&mut workspace, 12);
+
+    assert!(row_of(&first, "a30").is_some(), "{first:?}");
+    assert_eq!(
+        first, second,
+        "a second frame does not jump back to the top"
     );
 }
 

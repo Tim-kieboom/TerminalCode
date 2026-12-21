@@ -660,6 +660,40 @@ fn split_reverting_a_change_works_as_it_does_unsplit() {
 }
 
 #[test]
+fn split_a_snippet_taller_than_the_pane_scrolls_by_wheel_and_by_cursor() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = written(&dir, "n.txt", &numbered("n", 100));
+    let file = ChangedFile {
+        path,
+        what: What::New { lines: 101 },
+    };
+    let mut workspace = split_of(&[file]);
+    let rows = screen(&mut workspace);
+    assert!(
+        rows.iter().any(|row| row.contains("n0")) && !rows.iter().any(|row| row.contains("n50"))
+    );
+
+    for _ in 0..20 {
+        workspace.scroll_excerpt_at(5, 5, 1);
+    }
+    let rows = screen(&mut workspace);
+    assert!(rows.iter().any(|row| row.contains("n60")), "{rows:#?}");
+    assert!(
+        rows.iter().any(|row| row.contains("n.txt")),
+        "the title stays: {rows:#?}"
+    );
+
+    // The cursor leaving the view scrolls to it, and a second frame leaves it there.
+    for _ in 0..90 {
+        press(&mut workspace, Motion::Down);
+    }
+    let first = screen(&mut workspace);
+    let second = screen(&mut workspace);
+    assert!(first.iter().any(|row| row.contains("n90")), "{first:#?}");
+    assert_eq!(first, second);
+}
+
+#[test]
 fn turning_the_split_off_draws_the_old_lines_above_the_new_ones() {
     let dir = tempfile::tempdir().unwrap();
     let old = numbered("l", 12);

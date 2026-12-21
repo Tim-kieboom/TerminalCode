@@ -37,6 +37,8 @@ use crate::ui::pane_frame::{BorderStyle, FrameSpec, PaneFrame, Side, Title};
 use crate::ui::theme::Theme;
 
 /// The rows the frame of a snippet takes besides its lines: the top border, which has the title.
+/// How many rows a wheel notch scrolls an excerpt tab, as in an editor.
+const WHEEL_ROWS: isize = 3;
 const FRAME_ROWS: u16 = 1;
 
 /// How long after a save the snippets of the file are dropped as soon as their problems are
@@ -121,8 +123,14 @@ pub(super) struct ExcerptTab {
     snippets: Vec<Snippet>,
     /// The snippet the cursor is in; its document and view are the tab's own.
     active: usize,
-    /// The first snippet drawn: the tab scrolls by whole snippets.
+    /// The first snippet drawn.
     first: usize,
+    /// How many rows of the body of the first snippet are scrolled off (its title line stays
+    /// at the top): the tab scrolls by rows, through a snippet taller than the pane too.
+    inner: usize,
+    /// The heights the snippets had (as if none were scrolled) at the last layout, which is
+    /// what the wheel counts rows with.
+    heights: Vec<u16>,
     /// Where the snippets drawn are on screen, as of the last layout pass.
     shown: Vec<(usize, Rect)>,
     /// The snippet and place the cursor was at when last looked at.
@@ -264,6 +272,7 @@ impl ExcerptTab {
     /// Which snippets are drawn in `room` rows, with where each starts and its height. The
     /// first one drawn is moved so that the active snippet is among them.
     fn plan(&mut self, room: u16, heights: &[u16]) -> Vec<(usize, u16, u16)> {
+        let before = self.first;
         if self.follow {
             self.first = self.first.min(self.active);
         }
@@ -279,6 +288,16 @@ impl ExcerptTab {
             self.first += 1;
         }
         self.follow = false;
+        self.heights = heights.to_vec();
+        // The first snippet shows from its title line and then from row `inner` of its body,
+        // at least one row of it.
+        if self.first != before {
+            self.inner = 0;
+        }
+        let rows = heights.get(self.first).map_or(0, |height| {
+            usize::from(height.saturating_sub(FRAME_ROWS)).max(1)
+        });
+        self.inner = self.inner.min(rows.saturating_sub(1));
 
         let mut plan = Vec::new();
         let mut y = 0;
@@ -287,11 +306,42 @@ impl ExcerptTab {
             if left < MIN_ROOM {
                 break;
             }
-            let height = (*height).min(left);
+            let scrolled = match index == self.first {
+                true => u16::try_from(self.inner).unwrap_or(u16::MAX),
+                false => 0,
+            };
+            let height = height.saturating_sub(scrolled).min(left);
             plan.push((index, y, height));
             y += height;
         }
         plan
+    }
+
+    /// Scrolls by `rows` rows (down when positive) through the bodies of the snippets, the
+    /// title of the first one staying where it is.
+    fn scroll_rows(&mut self, rows: isize) {
+        self.follow = false;
+        if self.heights.len() != self.snippets.len() || self.heights.is_empty() {
+            let last = self.snippets.len().saturating_sub(1);
+            self.first = self.first.saturating_add_signed(rows.signum()).min(last);
+            self.inner = 0;
+            return;
+        }
+        let body = |height: &u16| usize::from(height.saturating_sub(FRAME_ROWS)).max(1);
+        let before: usize = self.heights[..self.first].iter().map(body).sum();
+        let total: usize = self.heights.iter().map(body).sum();
+        let mut at = (before + self.inner)
+            .saturating_add_signed(rows)
+            .min(total.saturating_sub(1));
+        for (index, height) in self.heights.iter().enumerate() {
+            let rows = body(height);
+            if at < rows {
+                self.first = index;
+                self.inner = at;
+                return;
+            }
+            at -= rows;
+        }
     }
 
     /// The view of snippet `index`, which is the tab's own for the active one.
@@ -376,6 +426,8 @@ impl Workspace {
             snippets,
             active: first,
             first: 0,
+            inner: 0,
+            heights: Vec::new(),
             shown: Vec::new(),
             seen: None,
             saved: Vec::new(),
@@ -396,6 +448,7 @@ impl Workspace {
         let mut view = ViewState::default();
         view.set_tab_width(self.indent_prefs.size);
         view.set_wrap(false);
+        view.set_height_is_free(true);
         view
     }
 
@@ -466,9 +519,9 @@ impl Workspace {
         }
     }
 
-    /// The wheel over an excerpt tab: scrolls it by `snippets` snippets. Whether the pane
-    /// under the cell has one.
-    pub(crate) fn scroll_excerpt_at(&mut self, column: u16, row: u16, snippets: isize) -> bool {
+    /// The wheel over an excerpt tab: scrolls it by `snippets` notches of rows. Whether the
+    /// pane under the cell has one.
+    pub(crate) fn scroll_excerpt_at(&mut self, column: u16, row: u16, notches: isize) -> bool {
         let Some(pane) = self.pane_at(column, row) else {
             return false;
         };
@@ -480,9 +533,7 @@ impl Workspace {
         else {
             return false;
         };
-        let last = excerpt.len().saturating_sub(1);
-        excerpt.first = excerpt.first.saturating_add_signed(snippets).min(last);
-        excerpt.follow = false;
+        excerpt.scroll_rows(notches * WHEEL_ROWS);
         true
     }
 
@@ -895,6 +946,7 @@ impl Workspace {
         excerpt.aligned.clear();
         excerpt.active = active;
         excerpt.first = 0;
+        excerpt.inner = 0;
         excerpt.shown.clear();
         excerpt.seen = None;
         excerpt.follow = true;
@@ -1123,6 +1175,11 @@ impl Workspace {
         };
         excerpt.prepare_split(documents, &mut keys);
         let active = excerpt.active;
+        let first = excerpt.first;
+        let scrolled = excerpt.inner;
+        // Where the first snippet is after the cursor scrolled it (the others are always at their
+        // top).
+        let mut adopted = None;
         excerpt.shown.clear();
         for snippet in &mut excerpt.snippets {
             snippet.old_lines = None;
@@ -1134,6 +1191,10 @@ impl Workspace {
                 ..area
             };
             excerpt.shown.push((snippet, rect));
+            let skip = match snippet == first {
+                true => scrolled,
+                false => 0,
+            };
             let split = excerpt.split_rows(snippet, documents);
             let ExcerptTab {
                 snippets, bases, ..
@@ -1156,32 +1217,55 @@ impl Workspace {
             let lines = lines_of(buffer, &loaded.bytes);
             if let Some((rows, alignment)) = split {
                 let (left, right) = super::diff::sides_of(outer.inner(rect));
-                view.show_from(lines.start);
+                let top = match skip {
+                    0 => lines.start,
+                    skip => alignment
+                        .nearest_line(DiffSide::New, rows.start + skip)
+                        .clamp(lines.start, lines.end.saturating_sub(1)),
+                };
+                view.show_from(top);
                 view.set_aligned(Arc::clone(&alignment), DiffSide::New);
-                view.set_aligned_start(rows.start);
+                let expected = view.aligned_start();
                 editor_render::prepare(buffer, view, right, &bare);
-                view.set_aligned_start(rows.start);
-                *old_lines = split::old_lines_in(&alignment, &rows);
+                let start = match view.aligned_start() {
+                    // The cursor moved the view: that is where the snippet is scrolled to now.
+                    at if at != expected => {
+                        let at = at.unwrap_or(rows.start);
+                        if snippet == first {
+                            adopted = Some(at.saturating_sub(rows.start));
+                        }
+                        at
+                    }
+                    _ => rows.start + skip,
+                };
+                view.set_aligned_start(start);
+                *old_lines = split::old_lines_in(&alignment, &(start..rows.end.max(start + 1)));
                 if let Some(base) = bases.get(&item.path) {
                     old_view.set_aligned(alignment, DiffSide::Old);
-                    editor_render::prepare_following(
-                        &base.buffer,
-                        old_view,
-                        left,
-                        &bare,
-                        rows.start,
-                    );
+                    editor_render::prepare_following(&base.buffer, old_view, left, &bare, start);
                 }
                 continue;
             }
             view.clear_aligned();
             old_view.clear_aligned();
-            let text = text_area(outer.inner(rect), item.above.len());
+            let above_skip = skip.min(item.above.len());
+            let text = text_area(outer.inner(rect), item.above.len() - above_skip);
             if text.height == 0 {
                 continue;
             }
-            view.show_from(lines.start);
+            let top = (lines.start + skip - above_skip).min(lines.end.saturating_sub(1));
+            view.show_from(top);
             editor_render::prepare(buffer, view, text, &bare);
+            let now = view.scroll().top;
+            if now != top && snippet == first {
+                adopted = Some(match now > lines.start {
+                    true => item.above.len() + now - lines.start,
+                    false => 0,
+                });
+            }
+        }
+        if let Some(inner) = adopted {
+            excerpt.inner = inner;
         }
         true
     }
@@ -1258,8 +1342,13 @@ impl Workspace {
                     right
                 }
                 None => {
-                    draw_removed(frame, theme, &snippet.item.above, inner);
-                    text_area(inner, snippet.item.above.len())
+                    let skip = match *index == excerpt.first {
+                        true => excerpt.inner.min(snippet.item.above.len()),
+                        false => 0,
+                    };
+                    let above = &snippet.item.above[skip..];
+                    draw_removed(frame, theme, above, inner);
+                    text_area(inner, above.len())
                 }
             };
             if text.height == 0 {

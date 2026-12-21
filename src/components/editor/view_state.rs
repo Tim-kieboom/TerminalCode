@@ -34,6 +34,9 @@ pub(crate) struct ViewState {
     /// The line a drag that started on a line number began on.
     pub(super) drag_lines: Option<usize>,
     pub(super) seen_view: Option<(Position, u64, Rect)>,
+    /// Whether a change of the viewport's height or place leaves the scroll alone: the view
+    /// of a snippet, whose height changes as the tab is scrolled.
+    pub(super) height_is_free: bool,
     pub(super) indent: IndentStyle,
     /// How wide a tab character draws.
     pub(super) tab_width: TabWidth,
@@ -89,6 +92,13 @@ impl ViewState {
     /// text (a snippet of an excerpt tab) and so is not scrolled by its cursor.
     pub(crate) fn show_from(&mut self, line: usize) {
         self.scroll.top = line;
+    }
+
+    /// Makes the view keep its scroll when the height of its viewport changes (a view that is
+    /// scrolled from outside, as a snippet is by the wheel of its tab); only a move of the cursor,
+    /// an edit or a change of the width scrolls it to the cursor then.
+    pub(crate) fn set_height_is_free(&mut self, free: bool) {
+        self.height_is_free = free;
     }
 
     /// Lines the text area shows, as of the last layout pass.
@@ -304,6 +314,14 @@ impl ViewState {
     pub(crate) fn take_view_change(&mut self, version: u64) -> bool {
         let Some(area) = self.text_area else {
             return true;
+        };
+        let area = match self.height_is_free {
+            true => Rect {
+                y: 0,
+                height: 0,
+                ..area
+            },
+            false => area,
         };
         let now = (self.selections.primary().head(), version, area);
         let changed = self.seen_view != Some(now);
