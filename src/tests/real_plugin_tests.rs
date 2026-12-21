@@ -28,6 +28,7 @@ use crate::components::prepare_and_render;
 use crate::event::Event;
 use crate::event::action::Action;
 use crate::persist::saved_state::{PluginRecord, SavedState};
+use crate::plugin_api::ToPlugin;
 use crate::ui::PluginViewId;
 use crate::ui::layout::LayoutTree;
 use crate::ui::view::ViewNode;
@@ -578,4 +579,55 @@ fn d_on_an_untracked_file_deletes_it_after_a_yes() {
 
     rig.wait_until("the file to go", |rig| !rig.root.join("b.txt").exists());
     rig.wait_until("the pane to follow", |rig| !rig.has_row("U b.txt"));
+}
+
+/// What the plugin spends on the messages of the history, against the budget of one message
+/// on the shared thread (`CALLBACK_FUEL`).
+#[test]
+#[ignore = "needs the module built for wasm32"]
+fn the_history_fits_in_the_budget_of_a_message() {
+    use crate::plugin_api::{GitCommit, GitSummary};
+    use crate::plugins::{CALLBACK_FUEL, measure_fuel};
+
+    let commits = |count: usize| -> Vec<GitCommit> {
+        (0..count)
+            .map(|number| {
+                GitCommit::new(
+                    format!("{number:040x}"),
+                    format!("A commit subject that is on the long side of what people write, number {number}"),
+                    "Some Author",
+                    "2026-12-21",
+                )
+            })
+            .collect()
+    };
+    let mut summary = GitSummary::empty(1);
+    summary.branch = Some("main".into());
+    summary.commit = Some("abc1234def".into());
+    let used = measure_fuel(
+        &module(),
+        u64::MAX / 2,
+        vec![
+            ToPlugin::Start,
+            ToPlugin::GitChanged { summary },
+            ToPlugin::action("history"),
+            ToPlugin::GitLog {
+                request: 1,
+                commits: commits(40),
+                more: true,
+            },
+            ToPlugin::action("down"),
+        ],
+    );
+    println!("fuel: {used:?} of {CALLBACK_FUEL}");
+    for (what, fuel) in ["start", "summary", "history", "page", "down"]
+        .iter()
+        .zip(&used)
+    {
+        let fuel = fuel.as_ref().unwrap();
+        assert!(
+            *fuel < CALLBACK_FUEL,
+            "{what} used {fuel} of {CALLBACK_FUEL}"
+        );
+    }
 }
