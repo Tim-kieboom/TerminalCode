@@ -337,7 +337,7 @@ fn ctrl_click_on_the_marker_of_the_gutter_opens_the_diff_and_a_plain_click_does_
 }
 
 #[test]
-fn a_diff_a_plugin_asks_for_keeps_the_keyboard_where_it_is() {
+fn a_diff_a_plugin_asks_for_is_the_changes_view_and_keeps_the_keyboard_where_it_is() {
     use crate::app::state::Focus;
     let mut rig = rig("alpha\nbeta\n", "alpha\nBETA\n");
     rig.app.state_mut().set_focus(Focus::Explorer);
@@ -348,11 +348,11 @@ fn a_diff_a_plugin_asks_for_keeps_the_keyboard_where_it_is() {
             request: 1,
             path: "a.txt".to_owned(),
         }));
-    rig.pump_until("the text of HEAD", |event| {
-        matches!(event, Event::GitHead { .. })
+    rig.pump_until("the changes", |event| {
+        matches!(event, Event::GitChanges { .. })
     });
 
-    assert!(rig.app.state().workspace().active_is_diff());
+    assert!(rig.app.state().workspace().active_is_excerpt());
     assert_eq!(
         rig.app.state().focus(),
         Focus::Explorer,

@@ -159,7 +159,7 @@ impl App {
     /// A plugin asked to show a file of the repository next to its text in `HEAD`: the path
     /// is checked like the path of any action, the file opens (a file that is gone from the
     /// disk has no tab but the diff's) and the plugin is told when the tab is shown.
-    pub(super) fn plugin_open_diff(&mut self, plugin: &str, request: u64, path: &str) {
+    pub(super) fn plugin_open_diff_alone(&mut self, plugin: &str, request: u64, path: &str) {
         let relative = match crate::git::repository_path(path) {
             Ok(relative) => relative,
             Err(ActionError::BadArgument(detail)) => {

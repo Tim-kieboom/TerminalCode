@@ -597,16 +597,38 @@ fn in_diff(rig: &Rig) -> bool {
     rig.app.state().workspace().active_is_diff()
 }
 
+fn in_changes(rig: &Rig) -> bool {
+    rig.app.state().workspace().active_is_excerpt()
+}
+
+/// The diff of a file is the changes view only when the editor's status lists the file.
+fn known(rig: &mut Rig, name: &str) {
+    rig.app.git_changed();
+    rig.wait_until("the status to list the file", |rig| {
+        rig.app.state().git_status().is_some_and(|status| {
+            status
+                .entries
+                .iter()
+                .any(|entry| entry.path.ends_with(name))
+        })
+    });
+}
+
 #[test]
 fn a_plugin_that_may_shows_a_file_against_head_and_is_told_when_it_is_there() {
     let mut rig = rig();
     std::fs::write(rig.root().join("a.txt"), "alpha\nchanged\n").unwrap();
+    known(&mut rig, "a.txt");
     rig.load(asking(DIFF_A), OPEN);
 
     let answer = rig.ask(r#"{"type":"done","request":9}"#);
 
     assert_eq!(answer, r#"{"type":"done","request":9}"#);
-    assert!(in_diff(&rig));
+    assert!(
+        in_changes(&rig),
+        "the changes view, not a diff tab of one file"
+    );
+    assert!(!in_diff(&rig));
     assert_eq!(open_file_name(&rig).as_deref(), Some("a.txt"));
 }
 
@@ -614,6 +636,7 @@ fn a_plugin_that_may_shows_a_file_against_head_and_is_told_when_it_is_there() {
 fn a_file_that_is_gone_from_the_disk_is_shown_against_head_with_an_empty_right_side() {
     let mut rig = rig();
     std::fs::remove_file(rig.root().join("a.txt")).unwrap();
+    known(&mut rig, "a.txt");
     rig.load(asking(DIFF_A), OPEN);
 
     let answer = rig.ask(r#"{"type":"done","request":9}"#);
@@ -683,6 +706,7 @@ fn a_diff_in_a_folder_that_is_no_repository_is_refused() {
 #[test]
 fn an_untracked_file_is_shown_with_nothing_on_the_left() {
     let mut rig = rig();
+    known(&mut rig, "b.txt");
     rig.load(
         asking(r#"{"type":"open_diff","request":9,"path":"b.txt"}"#),
         OPEN,
@@ -691,8 +715,42 @@ fn an_untracked_file_is_shown_with_nothing_on_the_left() {
     let answer = rig.ask(r#"{"type":"done","request":9}"#);
 
     assert_eq!(answer, r#"{"type":"done","request":9}"#);
-    assert!(in_diff(&rig));
+    assert!(in_changes(&rig));
     assert_eq!(open_file_name(&rig).as_deref(), Some("b.txt"));
+}
+
+#[test]
+fn a_second_file_asked_for_goes_to_its_snippet_in_the_view_that_is_there() {
+    let mut rig = rig();
+    std::fs::write(rig.root().join("a.txt"), "alpha\nchanged\n").unwrap();
+    known(&mut rig, "a.txt");
+    rig.load(asking(DIFF_A), OPEN);
+    rig.ask(r#"{"type":"done","request":9}"#);
+    assert_eq!(open_file_name(&rig).as_deref(), Some("a.txt"));
+
+    rig.app.handle_event(crate::event::Event::Plugin(
+        crate::plugins::Notice::OpenDiff {
+            plugin: "hello".into(),
+            request: 10,
+            path: "b.txt".to_owned(),
+        },
+    ));
+
+    assert!(in_changes(&rig));
+    assert_eq!(open_file_name(&rig).as_deref(), Some("b.txt"));
+}
+
+#[test]
+fn a_file_the_changes_view_does_not_have_gets_the_diff_tab_of_one_file() {
+    let mut rig = rig();
+    // `a.txt` is as it is in HEAD, so it is not in the list; `b.txt` makes the list not empty.
+    known(&mut rig, "b.txt");
+    rig.load(asking(DIFF_A), OPEN);
+
+    let answer = rig.ask(r#"{"type":"done","request":9}"#);
+
+    assert_eq!(answer, r#"{"type":"done","request":9}"#);
+    assert!(in_diff(&rig));
 }
 
 // --- stage all, unstage all, commit ---

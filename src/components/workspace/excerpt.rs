@@ -429,6 +429,34 @@ impl Workspace {
         })
     }
 
+    /// The changes view, if there is one: puts the cursor in the first snippet of `path` and
+    /// shows that tab. False (and nothing changes) when there is no such tab, or the file has
+    /// no snippet a cursor can be in (a file that is gone from the disk has none).
+    pub(crate) fn show_changes_of(&mut self, path: &std::path::Path) -> bool {
+        let found = self.panes.iter().enumerate().find_map(|(pane, p)| {
+            p.tabs.iter().enumerate().find_map(|(tab_index, tab)| {
+                let excerpt = tab.excerpt.as_deref()?;
+                if excerpt.source != ExcerptSource::Changes {
+                    return None;
+                }
+                let index = excerpt
+                    .snippets
+                    .iter()
+                    .position(|snippet| snippet.item.path == path && !snippet.item.deleted)?;
+                Some((pane, tab_index, index))
+            })
+        });
+        let Some((pane, tab_index, index)) = found else {
+            return false;
+        };
+        if !self.enter_snippet(pane, tab_index, index, Entry::Top) {
+            return false;
+        }
+        self.focused = self.panes[pane].id;
+        self.panes[pane].active = tab_index;
+        true
+    }
+
     /// Moves the snippets of `document` in every excerpt tab along with an edit of it.
     pub(super) fn follow_edits_in_excerpts(&mut self, document: DocumentId, edits: &[EditInfo]) {
         for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {

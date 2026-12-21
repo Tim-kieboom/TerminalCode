@@ -117,6 +117,9 @@ pub(crate) struct App {
     /// asked for it.
     restart_in: Option<std::path::PathBuf>,
     needs_redraw: bool,
+    /// Plugins that asked for the diff of a file while the changes view is being made: told
+    /// when it is there (see `git_changes.rs`).
+    changes_jumps: Vec<git_changes::ChangesJump>,
     keyboard: Keyboard,
     mouse: MouseInput,
     /// Where the cursor has been, for going back.
@@ -223,6 +226,7 @@ impl App {
             flow: Flow::Continue,
             restart_in: None,
             needs_redraw: true,
+            changes_jumps: Vec::new(),
             mouse: MouseInput::default(),
             jumps: jumps::Jumps::default(),
             clipboard: Clipboard::internal_only(),
