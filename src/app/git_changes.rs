@@ -3,10 +3,12 @@
 //! comes as `Event::GitChanges`. See "The excerpt tab" in `docs/design.md`.
 
 use super::App;
+use super::plugins::refused;
 use crate::components::workspace::{ExcerptSource, change_items};
 use crate::event::Event;
 use crate::files::paths::without_verbatim_prefix;
 use crate::git::changes::{ChangedFile, compare};
+use crate::plugin_api::{Refusal, ToPlugin};
 
 impl App {
     /// "Git: Open Changes", and the refresh of that tab: starts the comparison.
@@ -27,6 +29,17 @@ impl App {
             let files = compare(&git, &root, &entries, &open);
             let _ = events.blocking_send(Event::GitChanges { files });
         });
+    }
+
+    /// A plugin asked for the changes view: it is answered once the comparison has started,
+    /// not when the tab is there (the comparison runs in the background).
+    pub(super) fn plugin_open_changes(&mut self, plugin: &str, request: u64) {
+        if self.state.git_status().is_none() {
+            self.send_to_plugin(plugin, refused(request, Refusal::NoRepository));
+            return;
+        }
+        self.ask_changes();
+        self.send_to_plugin(plugin, ToPlugin::Done { request });
     }
 
     /// The comparison is done: opens the changes tab, or makes the list of the one there is again.

@@ -140,6 +140,7 @@ impl App {
                 request,
                 path,
             } => self.plugin_open_diff(&plugin, request, &path),
+            Notice::OpenChanges { plugin, request } => self.plugin_open_changes(&plugin, request),
         }
         self.needs_redraw = true;
     }

@@ -561,6 +561,34 @@ fn a_file_is_opened_from_the_project_when_there_is_no_repository() {
     assert_eq!(open_file_name(&rig).as_deref(), Some("a.txt"));
 }
 
+// --- the changes view ---
+
+const CHANGES: &str = r#"{"type":"open_changes","request":11}"#;
+
+#[test]
+fn a_plugin_that_may_opens_the_changes_view_and_is_told_it_started() {
+    let mut rig = rig();
+    std::fs::write(rig.root().join("a.txt"), "alpha\nchanged\n").unwrap();
+    rig.load(asking(CHANGES), OPEN);
+
+    let answer = rig.ask(r#"{"type":"done","request":11}"#);
+
+    assert_eq!(answer, r#"{"type":"done","request":11}"#);
+}
+
+#[test]
+fn the_changes_view_is_not_opened_for_a_plugin_that_may_not_open_files() {
+    let mut rig = rig();
+    rig.load(asking(CHANGES), &[Capability::GitRead]);
+
+    let answer = rig.ask(r#"{"type":"refused","request":11"#);
+
+    assert_eq!(
+        answer,
+        r#"{"type":"refused","request":11,"reason":{"type":"denied","capability":"editor.open"}}"#
+    );
+}
+
 // --- showing a file next to its text in HEAD ---
 
 const DIFF_A: &str = r#"{"type":"open_diff","request":9,"path":"a.txt"}"#;

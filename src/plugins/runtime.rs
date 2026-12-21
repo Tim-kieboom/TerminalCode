@@ -128,6 +128,9 @@ pub(crate) enum Notice {
         request: u64,
         path: String,
     },
+    /// A plugin with the capability asked for the changes view. The app starts it and
+    /// answers the plugin with [`Runtime::send`].
+    OpenChanges { plugin: Box<str>, request: u64 },
     /// A plugin with the capability asked to change the repository. The app does
     /// it and answers the plugin with [`Runtime::send`].
     GitWrite {
@@ -869,9 +872,9 @@ impl Host {
                 | FromPlugin::GitPull { request }
                 | FromPlugin::GitPush { request }
                 | FromPlugin::GitCancel { request } => (*request, Capability::GitRemote, true),
-                FromPlugin::OpenFile { request, .. } | FromPlugin::OpenDiff { request, .. } => {
-                    (*request, Capability::EditorOpen, false)
-                }
+                FromPlugin::OpenFile { request, .. }
+                | FromPlugin::OpenDiff { request, .. }
+                | FromPlugin::OpenChanges { request } => (*request, Capability::EditorOpen, false),
                 _ => continue,
             };
             let reply = if !grants.contains(&needs) {
@@ -1168,6 +1171,13 @@ impl Host {
                 plugin: plugin.into(),
                 request,
                 path,
+            });
+            return None;
+        }
+        if let FromPlugin::OpenChanges { request } = request {
+            (self.notify)(Notice::OpenChanges {
+                plugin: plugin.into(),
+                request,
             });
             return None;
         }

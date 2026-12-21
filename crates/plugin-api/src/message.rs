@@ -239,6 +239,12 @@ pub enum FromPlugin {
     /// (the file is not text, or is too large to compare, or is not in the repository).
     /// Plugin API 1.15.
     OpenDiff { request: u64, path: String },
+    /// Shows every file that changed against `HEAD` as snippets of one tab, old text on the
+    /// left (needs [`Capability::EditorOpen`]); a tab that is there already is made again.
+    /// The answer is [`ToPlugin::Done`] when the comparison has started (it runs in the
+    /// background; a message to the user says when there is nothing to show), or
+    /// [`Refusal::NoRepository`]. Plugin API 1.18.
+    OpenChanges { request: u64 },
     /// Stages the file (needs [`Capability::GitWrite`]): `path` is from the root
     /// of the repository, as in [`GitEntry::path`]. The answer is
     /// [`ToPlugin::Done`] or [`ToPlugin::Refused`].

@@ -1446,6 +1446,17 @@ fn a_diff_is_asked_for_by_the_path_of_the_file() {
     assert_eq!(FromPlugin::from_bytes(wire.as_bytes()), Ok(message));
 }
 
+// --- plugin API 1.18: every changed file as snippets of one tab ---
+
+#[test]
+fn the_changes_view_is_asked_for_with_nothing_but_the_request() {
+    let wire = r#"{"type":"open_changes","request":5}"#;
+    let message = FromPlugin::OpenChanges { request: 5 };
+
+    assert_eq!(message.to_bytes().unwrap(), wire.as_bytes());
+    assert_eq!(FromPlugin::from_bytes(wire.as_bytes()), Ok(message));
+}
+
 // --- plugin API 1.16: a plugin that is the debugger of some files ---
 
 #[test]
