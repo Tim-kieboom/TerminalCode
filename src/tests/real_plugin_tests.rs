@@ -331,7 +331,7 @@ fn s_stages_the_selected_file_and_u_unstages_it() {
 
 #[test]
 #[ignore = "needs the module built for wasm32"]
-fn down_and_enter_open_the_diff_of_the_next_file_and_the_keyboard_stays_in_the_pane() {
+fn down_and_enter_open_the_changes_at_the_next_file_and_the_keyboard_stays_in_the_pane() {
     let mut rig = started();
     rig.wait_until("the files", |rig| rig.has_row("U b.txt"));
 
@@ -347,8 +347,8 @@ fn down_and_enter_open_the_diff_of_the_next_file_and_the_keyboard_stays_in_the_p
             .path()
             .is_some_and(|path| path.ends_with("b.txt"))
     });
-    rig.wait_until("the diff tab", |rig| {
-        rig.app.state().workspace().active_is_diff()
+    rig.wait_until("the changes view", |rig| {
+        rig.app.state().workspace().active_is_excerpt()
     });
     assert_eq!(rig.app.state().focus(), Focus::Plugin);
 }
