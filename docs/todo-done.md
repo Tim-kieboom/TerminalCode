@@ -570,3 +570,9 @@ Group 3, moved to the post-0.1.0 backlog: auto-scroll while dragging (needs a re
 ## Release 0.27.2
 - [x] Version 0.27.2 (after 0.27.1: the problems of a closed file stay in Errors)
 - [x] The problems a language server reports for a file stay in the Errors list when the file's tab is closed: rust-analyzer clears a file it is told was closed and does not say its `cargo check` problems again until the next check, so the rows used to vanish with the tab. The last word about each open file is kept as its closed rows, and the server's empty answer in the 5 seconds after the close is ignored (`docs/design.md`, "Problems in files that are not open"); an open document is told by its id, not by its path, since the two paths need not be written the same on Windows
+
+## Release 0.28.0
+- [x] Version 0.28.0 (after 0.27.2: the excerpt tab, with an error view and a changes view)
+- [x] The excerpt tab (`docs/design.md`, "The excerpt tab"; the open parts are under "Excerpt tab" in `todo.md`): one tab with editable snippets of several documents; edits go into the real documents, undo is per document, `up` and `down` cross from one snippet to the next, a snippet is read lazily when it scrolls into view, a click makes a snippet the active one. "Excerpt: Refresh" makes the list again, "Excerpt: Open File" opens the whole file of a snippet
+- [x] "Excerpt: Open Errors": the problems the language servers have published, as snippets with context; fixed problems drop out on save
+- [x] "Git: Open Changes": every file changed against `HEAD` as snippets, the deleted lines drawn beside or above the new ones like the diff tab ("Excerpt: Toggle Split View"), and "Excerpt: Revert Hunk" to put the old lines back as one undoable edit
