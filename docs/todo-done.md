@@ -583,3 +583,11 @@ Group 3, moved to the post-0.1.0 backlog: auto-scroll while dragging (needs a re
 - [x] Plugin API 1.18 and 1.19: a plugin can open the changes view (`open_changes`), ask for a page of the log (`git_log`) and show a commit (`open_commit`). Git plugin 0.7.1: a Changes button, a click or `enter` on a file opens the changes view at that file, and a History button (`h`) lists the commits of the branch
 - [x] The excerpt tab scrolls by rows: through a snippet taller than the pane, with the wheel and with the cursor, without jumping
 - [x] An `[excerpt]` button on the title row of the Errors view opens the problems as an excerpt tab
+
+## Release 0.30.0
+- [x] Version 0.30.0: the names (`trcode` package, library, Nix package and config folder), the stability policy and the frozen fixtures for 1.x, the README and the CHANGELOG
+- [x] File hygiene on save (`trim_trailing_whitespace`, `insert_final_newline`) and `.editorconfig` for indentation and those two
+- [x] Encodings: BOM, UTF-16 and legacy encodings kept and shown, the prompt for a file that is not UTF-8, Reopen and Save with Encoding, Convert Line Endings
+- [x] Find references (`shift+f12`), with `f4` and `shift+f4` through the places
+- [x] Tabs of files with the same name show the end of their path
+- [x] The Changes tab colors every hunk of a file with many of them

@@ -17,7 +17,7 @@ here.
 
 ## Version 1.0.0 (not yet released)
 
-A summary of 0.1.0 to 0.29.0, which is the editor 1.0.0 is made from.
+A summary of 0.1.0 to 0.30.0, which is the editor 1.0.0 is made from.
 
 - **An editor in the terminal:** tabs and panes, a file explorer with git colors and ignored files dimmed, a menu bar, the
   command palette, a file finder, project search, find and replace, several cursors, soft wrap, matching brackets and
@@ -37,6 +37,27 @@ A summary of 0.1.0 to 0.29.0, which is the editor 1.0.0 is made from.
   for a commit.
 - **Everywhere:** Linux, Windows and macOS builds, 64-bit ARM for a Raspberry Pi, a Nix flake, and tests that measure
   big files and keep the editor under its time budgets.
+
+## Version 0.30.0 (2026-12-23)
+
+The last release before 1.0.0 that still changes names: the next ones keep what is promised under "Stability" in the README.
+
+- **Names:** the Cargo package and the library are `trcode`, the Nix package is `trcode` (`terminal_code` stays as an alias), and
+  the config folder is `trcode`: on the first start the files of the old `terminalcode` folder are copied across once and the
+  old folder is left alone.
+- **Files as they are:** a file keeps its encoding (UTF-8, UTF-8 with a BOM, UTF-16 with a BOM, and the legacy ones of
+  "File: Reopen with Encoding...") and its line ending, and the status bar shows both. A file that is not UTF-8 asks what to
+  do instead of only failing; a character an encoding cannot hold refuses the save. New palette commands: "File: Reopen with
+  Encoding...", "File: Save with Encoding...", "Edit: Convert Line Endings to LF" and "to CRLF".
+- **Saving:** the settings `trim_trailing_whitespace` and `insert_final_newline` (both off), made as one undo step with the
+  cursors kept; and `.editorconfig` is read for `indent_style`, `indent_size`, `tab_width`, `trim_trailing_whitespace` and
+  `insert_final_newline` (it wins over `settings.json` for the files it names).
+- **Language servers:** find references (`shift+f12`, a list grouped by file; `f4` and `shift+f4` step through the places).
+- **Tabs** of files with the same name show the end of their path (`foo/mod.rs`, `bar/mod.rs`).
+- **Fixed:** a view with many ranges to color (the Changes tab of a file with more than eight hunks) left the later hunks
+  without syntax highlighting.
+- **Kept for 1.0:** frozen copies of the files as 1.0 reads them, with tests that every 1.x must keep passing, and the stability
+  policy in the README.
 
 ## Version 0.29.0 (2026-12-21)
 
