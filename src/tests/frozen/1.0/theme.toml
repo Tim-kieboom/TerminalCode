@@ -1,0 +1,28 @@
+# A theme file as 1.0 reads it: it is put over the built-in theme. A palette, slots that use
+# it, the old `fg` and `bg` keys, a modifier list and a pane background.
+[palette]
+accent = "#ff8800"
+muted = "dark_gray"
+
+[background]
+color = "#101010"
+opacity = 1.0
+
+[background.editor]
+color = "#202020"
+
+["pane.border"]
+text = "@muted"
+
+["tab.active"]
+text = "@accent"
+background = "#101010"
+modifiers = ["bold", "underlined"]
+
+["syntax.keyword"]
+text = "red"
+modifiers = ["italic"]
+
+["errors.place"]
+fg = "blue"
+bg = "black"

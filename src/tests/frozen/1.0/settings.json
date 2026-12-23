@@ -1,0 +1,37 @@
+// A settings file as 1.0 reads it: every setting is set to something other than its default,
+// and the file has comments, a trailing comma and a block comment. It must load the same in
+// every 1.x (a setting may be added, none is renamed or removed).
+{
+    "theme": "my-theme",
+    "shell": "/bin/zsh",
+    "terminal": ["alacritty", "-e"],
+    "mouse": false,
+    "tab_size": 2,
+    "indent_style": "tabs",
+    "detect_indent": false,
+    "sequence_timeout": 2500,
+    "notification_seconds": 9,
+    "hide_ignored": true,
+    "auto_close_pairs": false,
+    "wrap": true,
+    "restore_session": "ask",
+    "plugin_sources": ["https://example.com/index.json"],
+    /* extensions are lower case and without a dot, each once */
+    "plugin_file_types": { "markdown": ["MD", ".markdown", "md"] },
+    "language_servers": {
+        // a field of a server that is there already
+        "rust": { "format_on_save": false },
+        // null turns a server off
+        "nix": null,
+        // any other name adds one
+        "zig": {
+            "command": "zls",
+            "args": ["--debug"],
+            "extensions": ["zig"],
+            "root_files": ["build.zig"],
+            "language_ids": { "build.zig.zon": "zon" },
+            "initialization_options": { "enable": 1 },
+            "format_on_save": true,
+        },
+    },
+}

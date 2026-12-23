@@ -1,0 +1,94 @@
+id = "sol-syntax"
+name = "Sol"
+version = "0.0.3"
+abi = "1.12"
+tags = ["syntax", "sol"]
+# A language and nothing else: no module of its own and no pane. The grammar is the file the
+# installer downloads and checks.
+
+[language]
+name = "Sol"
+grammar = "sol.wasm"
+extensions = ["sol", "solc", "gol"]
+comment = "//"
+# The query is the one of the Zed extension, brought up to the language as the lexer of the Sol
+# compiler has it (docs/GRAMMAR.md section 1), with what is more specific moved before what is
+# generic: where two patterns capture the same text TerminalCode takes the first (Zed the last).
+highlights = '''
+(line_comment) @comment
+(doc_comment) @comment.doc
+(block_comment) @comment
+
+;; The editor lets the FIRST pattern win where two capture the same text (Zed keeps the last),
+;; so what is more specific comes before the generic (identifier) and (type_identifier).
+
+;; `#[inline]`, `#[shouldPanic("text")]`: the names are the attribute's, the rest is code
+(attribute (group_bracket [(identifier) (keyword)] @attribute))
+(attribute (group_bracket (call_expression function: (_) @attribute)))
+
+;; calls: the prelude's own functions, then the others
+((call_expression function: (identifier) @function.builtin)
+ (#match? @function.builtin "^(dbg|embedStr|embedBytes|here|panic)$"))
+(call_expression
+  function: (identifier) @function)
+(call_expression
+  function: (type_identifier) @constructor)
+(call_expression
+  function: (primitive_type) @function)
+
+;; `spawn.parallel { }` and `task.blocking { }`: the word after the dot belongs to the keyword
+((keyword) @_scope . "." . (identifier) @keyword
+ (#match? @_scope "^(spawn|task)$")
+ (#match? @keyword "^(parallel|blocking)$"))
+
+;; gol (GOL.md) is sol with a few more words, which are names in sol: `shared struct` and
+;; `shared enum`, `weak` before the type of a field (`account weak Account`) or before a name
+;; captured weakly (`Fn{weak w => ..}`), and `strict { }`
+((identifier) @keyword . (keyword) @_declares
+ (#eq? @keyword "shared")
+ (#match? @_declares "^(struct|enum)$"))
+((identifier) @keyword . [(type_identifier) (identifier)]
+ (#eq? @keyword "weak"))
+((identifier) @keyword . (group_brace)
+ (#eq? @keyword "strict"))
+
+;; `this.radius`, and the name of an argument or a field: `Circle{radius: 1.0}`, `f(a:, b: 2)`
+(_ "." . (identifier) @property)
+((identifier) @property . ":")
+
+;; `move` is a keyword only in front of `Fn{`; `it` is the parameter of a closure without any
+((identifier) @keyword . (type_identifier) (#eq? @keyword "move"))
+((identifier) @variable.builtin (#eq? @variable.builtin "it"))
+((keyword) @variable.builtin (#eq? @variable.builtin "this"))
+
+((keyword) @keyword.control
+ (#match? @keyword.control "^(if|else|for|match|in|break|return|continue)$"))
+(keyword) @keyword
+(storage_modifier) @keyword
+
+((constant) @boolean (#match? @boolean "^(true|false)$"))
+(constant) @constant
+(primitive_type) @type
+(lifetime) @label
+
+(attribute) @attribute
+
+(raw_string) @string
+(string) @string
+(char_literal) @string
+(escape_sequence) @string.escape
+(string_start) @string
+(format_string) @string
+(format_spec) @string.special
+
+(number) @number
+
+(type_identifier) @type
+(identifier) @variable
+
+(operator) @operator
+
+["(" ")" "[" "]" "{" "}"] @punctuation.bracket
+["," "." ":" ";"] @punctuation.delimiter
+["<" ">"] @operator
+'''

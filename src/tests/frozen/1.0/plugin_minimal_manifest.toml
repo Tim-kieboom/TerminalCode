@@ -1,0 +1,5 @@
+# The smallest manifest of 1.0: a plugin of the first plugin API, with a module and nothing else.
+id = "minimal"
+version = "0.1.0"
+abi = "1.0"
+wasm = "minimal.wasm"

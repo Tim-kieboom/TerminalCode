@@ -1,0 +1,23 @@
+{
+  "shown": { "explorer": false, "terminal": true, "status_bar": false, "menu_bar": true },
+  "settings_version": "0.29.0",
+  "plugins": {
+    "git": {
+      "enabled": true,
+      "capabilities": ["git.read", "git.write", "editor.open"],
+      "file_types": ["md"],
+      "own_thread": true,
+      "run": ["cargo test *"],
+      "adapter": "lldb-dap",
+      "place": "side"
+    },
+    "old": { "enabled": false }
+  },
+  "trusted_folders": ["/home/user/project"],
+  "side_percent": 35,
+  "side_shown": true,
+  "active_runs": { "/home/user/project": "tests" },
+  "breakpoints": { "/home/user/project": [{ "file": "src/main.rs", "line": 11, "text": "let x = 1;" }, { "file": "src/lib.rs", "line": 2 }] },
+  "watches": { "/home/user/project": ["a + b", "items.len()"] },
+  "a_key_of_a_later_version": { "is": "left alone" }
+}

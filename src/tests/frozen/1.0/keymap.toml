@@ -1,0 +1,47 @@
+# A keymap file as 1.0 reads it: it is put over the default keymap. Every action named here
+# must keep its name in every 1.x.
+
+# a new binding, in the global context
+[[binding]]
+keys = "ctrl+alt+x"
+action = "save_all"
+
+# a sequence, in a context
+[[binding]]
+keys = "ctrl+k ctrl+b"
+context = "editor"
+action = "toggle_word_wrap"
+
+# a default binding with another action
+[[binding]]
+keys = "ctrl+s"
+context = "editor"
+action = "undo"
+
+# no action: the default binding is removed
+[[binding]]
+keys = "ctrl+q"
+
+# the actions that carry a value
+[[binding]]
+keys = "alt+h"
+action = { focus_pane = "left" }
+
+[[binding]]
+keys = "alt+e"
+context = "editor"
+action = { move = "line_end" }
+
+[[binding]]
+keys = "alt+shift+e"
+context = "editor"
+action = { select = "line_end" }
+
+[[binding]]
+keys = "alt+t"
+context = "editor"
+action = { insert_text = "todo" }
+
+[[binding]]
+keys = "alt+g"
+action = { plugin = "git:refresh" }

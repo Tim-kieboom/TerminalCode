@@ -1,0 +1,14 @@
+// A layout file as 1.0 reads it: every kind of node, a bar of each place, plugin views, and
+// the fields of a pane and of a bar.
+Col([
+    Fixed(1, Pane(view: MenuBar)),
+    Row([
+        Fixed(30, SideBar(views: [Explorer, Plugin("outline")], sides: [Right], border: QuadrantInside, title: Hidden)),
+        Col([
+            Pane(view: Editor, sides: [], title: Hidden),
+            Percent(30, BottomBar(views: [Terminal, Errors, Debug], sides: [Top], border: LightDoubleDashed, title: Name)),
+            Fixed(1, Pane(view: StatusBar)),
+        ]),
+        Percent(25, RightBar(views: [Plugin("git")])),
+    ]),
+])
