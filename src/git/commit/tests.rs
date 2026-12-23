@@ -91,6 +91,39 @@ fn a_commit_is_what_it_changed_against_its_parent() {
 }
 
 #[test]
+fn a_renamed_file_is_one_renamed_file_in_the_commit_with_no_deleted_or_new_one() {
+    let dir = repository();
+    git(dir.path(), &["mv", "gone.txt", "moved.txt"]);
+    git(dir.path(), &["mv", "a.txt", "b.txt"]);
+    std::fs::write(dir.path().join("b.txt"), "a\nb\nC\nd\n").unwrap();
+    commit_all(dir.path(), "moves");
+
+    let diff = diff(dir.path(), "HEAD").unwrap();
+
+    assert_eq!(diff.files.len(), 2, "{:?}", diff.files);
+    let moved = file(&diff, "moved.txt");
+    let What::Renamed {
+        from, to, blocks, ..
+    } = &moved.what
+    else {
+        panic!("{:?}", moved.what);
+    };
+    assert_eq!(
+        (from.as_path(), to.as_path()),
+        (Path::new("gone.txt"), Path::new("moved.txt"))
+    );
+    assert!(blocks.is_empty());
+    assert_eq!(moved.text.as_deref(), Some("x\ny\n"));
+    let edited = file(&diff, "b.txt");
+    let What::Renamed { from, blocks, .. } = &edited.what else {
+        panic!("{:?}", edited.what);
+    };
+    assert_eq!(from, Path::new("a.txt"));
+    assert_eq!(blocks.len(), 1, "only the edited line differs: {blocks:?}");
+    assert_eq!(blocks[0].added, vec!["C".to_owned()]);
+}
+
+#[test]
 fn an_older_commit_is_found_by_its_hash_or_a_name() {
     let dir = repository();
     let first = git(dir.path(), &["rev-parse", "HEAD"]);

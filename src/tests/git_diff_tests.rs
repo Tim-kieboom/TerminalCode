@@ -846,3 +846,81 @@ fn the_end_of_a_deleted_file_is_reached_and_the_next_file_follows_it() {
         "the next file follows: {screen}"
     );
 }
+
+// --- renamed files in the Changes tab ---
+
+/// A repository where `moved.txt` was renamed to `tests/moved.txt` (nothing else changed) and
+/// `edited.txt` to `tests/edited.txt` with one line changed, both staged.
+fn rig_with_staged_renames() -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    let text: String = (0..30).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(root.join("moved.txt"), &text).unwrap();
+    std::fs::write(root.join("edited.txt"), &text).unwrap();
+    std::fs::write(root.join("keep.txt"), "keep\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "first"]);
+    std::fs::create_dir(root.join("tests")).unwrap();
+    git(root, &["mv", "moved.txt", "tests/moved.txt"]);
+    git(root, &["mv", "edited.txt", "tests/edited.txt"]);
+    std::fs::write(
+        root.join("tests/edited.txt"),
+        text.replace("line 15\n", "CHANGED\n"),
+    )
+    .unwrap();
+    let mut state = AppState::default();
+    state.open_project(root).unwrap();
+    state
+        .workspace_mut()
+        .open_path(&root.join("keep.txt"))
+        .unwrap();
+    let (tx, events) = mpsc::channel(1024);
+    let mut rig = Rig {
+        app: App::new(state).with_events(tx),
+        events,
+        terminal: Terminal::new(TestBackend::new(120, 30)).unwrap(),
+        dir,
+    };
+    rig.app.git_changed();
+    rig.refresh_git();
+    rig.open_changes();
+    rig.settle();
+    rig
+}
+
+#[test]
+fn a_rename_alone_is_one_title_line_saying_where_it_came_from() {
+    let mut rig = rig_with_staged_renames();
+
+    let screen = rig.screen();
+
+    assert!(
+        screen.contains("moved.txt  renamed from moved.txt to tests/moved.txt"),
+        "{screen}"
+    );
+    assert!(!screen.contains("deleted file"), "{screen}");
+    assert!(!screen.contains("new file"), "{screen}");
+}
+
+#[test]
+fn a_renamed_and_edited_file_shows_its_one_changed_line_not_every_line_as_new() {
+    let mut rig = rig_with_staged_renames();
+
+    let screen = rig.screen();
+
+    assert!(
+        screen.contains("renamed from edited.txt to tests/edited.txt"),
+        "{screen}"
+    );
+    assert!(screen.contains("+1 -1"), "{screen}");
+    assert!(screen.contains("CHANGED"), "{screen}");
+    assert!(
+        screen.contains("line 15"),
+        "the old line is shown: {screen}"
+    );
+    assert!(
+        !screen.contains("line 0\n") && !screen.contains("line 29"),
+        "the lines far from the edit are not: {screen}"
+    );
+}

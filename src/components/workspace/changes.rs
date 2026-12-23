@@ -70,6 +70,16 @@ pub(crate) fn change_items(files: &[ChangedFile]) -> ChangeList {
                 lines,
                 head,
             } => blocks_items(file, blocks, *lines, head, &mut list.items),
+            What::Renamed {
+                from,
+                to,
+                blocks,
+                lines,
+                head,
+            } => {
+                let moved = format!("renamed from {} to {}", from.display(), to.display());
+                renamed_items(file, moved, blocks, *lines, head, &mut list.items);
+            }
             What::New { lines } => list.items.push(new_file_item(file, *lines)),
             What::Deleted { old } => list.items.push(ExcerptItem {
                 path: file.path.clone(),
@@ -85,6 +95,36 @@ pub(crate) fn change_items(files: &[ChangedFile]) -> ChangeList {
         }
     }
     list
+}
+
+/// A file that moved: with no other change it is one title line saying where it came from; with
+/// changes they are shown as for any file, and the first snippet says it moved too.
+fn renamed_items(
+    file: &ChangedFile,
+    moved: String,
+    blocks: &[ChangedBlock],
+    lines: usize,
+    head: &Arc<str>,
+    into: &mut Vec<ExcerptItem>,
+) {
+    if blocks.is_empty() {
+        // Nothing to show of it: no lines and no document, like a file that is gone.
+        into.push(ExcerptItem {
+            path: file.path.clone(),
+            note: Some(moved),
+            deleted: true,
+            ..ExcerptItem::default()
+        });
+        return;
+    }
+    let at = into.len();
+    blocks_items(file, blocks, lines, head, into);
+    if let Some(first) = into.get_mut(at) {
+        first.note = Some(match first.note.take() {
+            Some(note) => format!("{note}, {moved}"),
+            None => moved,
+        });
+    }
 }
 
 fn without_last_empty(lines: &[String]) -> Vec<String> {

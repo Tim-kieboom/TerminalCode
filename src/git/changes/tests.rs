@@ -44,7 +44,7 @@ fn file<'a>(files: &'a [ChangedFile], name: &str) -> &'a ChangedFile {
         .unwrap_or_else(|| panic!("no {name} in {files:?}"))
 }
 
-fn lines(texts: &[&str]) -> Vec<String> {
+fn lines_of(texts: &[&str]) -> Vec<String> {
     texts.iter().map(|text| (*text).to_owned()).collect()
 }
 
@@ -56,8 +56,8 @@ fn a_changed_line_is_a_block_with_the_old_and_the_new_line() {
         blocks,
         vec![ChangedBlock {
             new: 1..2,
-            old: lines(&["b"]),
-            added: lines(&["B"]),
+            old: lines_of(&["b"]),
+            added: lines_of(&["B"]),
         }]
     );
 }
@@ -68,7 +68,7 @@ fn an_added_line_has_no_old_lines() {
 
     assert_eq!(blocks[0].new, 1..2);
     assert!(blocks[0].old.is_empty());
-    assert_eq!(blocks[0].added, lines(&["b"]));
+    assert_eq!(blocks[0].added, lines_of(&["b"]));
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn a_removed_line_is_an_empty_range_at_the_line_that_follows() {
         blocks,
         vec![ChangedBlock {
             new: 1..1,
-            old: lines(&["b"]),
+            old: lines_of(&["b"]),
             added: Vec::new(),
         }]
     );
@@ -89,8 +89,8 @@ fn a_removed_line_is_an_empty_range_at_the_line_that_follows() {
 fn a_line_break_of_a_windows_file_is_not_part_of_a_line() {
     let blocks = changed_blocks("a\r\nb\r\n", "a\r\nB\r\n");
 
-    assert_eq!(blocks[0].old, lines(&["b"]));
-    assert_eq!(blocks[0].added, lines(&["B"]));
+    assert_eq!(blocks[0].old, lines_of(&["b"]));
+    assert_eq!(blocks[0].added, lines_of(&["B"]));
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn a_file_changed_in_the_working_tree_is_compared_with_head() {
         panic!("{files:?}");
     };
     assert_eq!(blocks.len(), 1);
-    assert_eq!(blocks[0].added, self::lines(&["B"]));
+    assert_eq!(blocks[0].added, self::lines_of(&["B"]));
     assert_eq!(*lines, 5);
 }
 
@@ -124,7 +124,7 @@ fn a_staged_change_is_compared_the_same_way() {
     let What::Blocks { blocks, .. } = &file(&files, "a.txt").what else {
         panic!("{files:?}");
     };
-    assert_eq!(blocks[0].added, lines(&["e"]));
+    assert_eq!(blocks[0].added, lines_of(&["e"]));
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn the_text_of_an_open_file_is_used_in_place_of_the_disk() {
     let What::Blocks { blocks, .. } = &file(&files, "a.txt").what else {
         panic!("{files:?}");
     };
-    assert_eq!(blocks[0].added, lines(&["TYPED"]));
+    assert_eq!(blocks[0].added, lines_of(&["TYPED"]));
 }
 
 #[test]
@@ -176,15 +176,70 @@ fn a_deleted_file_has_the_lines_it_had() {
     assert_eq!(
         file(&files, "gone.txt").what,
         What::Deleted {
-            old: lines(&["x", "y", ""])
+            old: lines_of(&["x", "y", ""])
         }
     );
 }
 
 #[test]
-fn a_renamed_file_is_a_deleted_one_and_a_new_one() {
+fn a_rename_alone_is_one_renamed_file_with_nothing_changed_and_no_deleted_one() {
     let dir = repository();
     git(dir.path(), &["mv", "gone.txt", "moved.txt"]);
+
+    let files = compare_all(dir.path(), &HashMap::new());
+
+    let What::Renamed {
+        from, to, blocks, ..
+    } = &file(&files, "moved.txt").what
+    else {
+        panic!("{files:?}");
+    };
+    assert_eq!(from, Path::new("gone.txt"));
+    assert_eq!(to, Path::new("moved.txt"));
+    assert!(blocks.is_empty());
+    assert!(
+        !files.iter().any(|file| file.path.ends_with("gone.txt")),
+        "the old name is not a file of its own: {files:?}"
+    );
+}
+
+#[test]
+fn a_renamed_file_that_was_edited_shows_only_what_the_edit_changed() {
+    let dir = repository();
+    git(dir.path(), &["mv", "a.txt", "b.txt"]);
+    std::fs::write(dir.path().join("b.txt"), "a\nb\nC\nd\n").unwrap();
+
+    let files = compare_all(dir.path(), &HashMap::new());
+
+    let What::Renamed { blocks, lines, .. } = &file(&files, "b.txt").what else {
+        panic!("{files:?}");
+    };
+    assert_eq!(blocks.len(), 1, "not every line is new: {blocks:?}");
+    assert_eq!(blocks[0].old, lines_of(&["c"]));
+    assert_eq!(blocks[0].added, lines_of(&["C"]));
+    assert_eq!(*lines, 5);
+}
+
+#[test]
+fn text_not_saved_yet_in_a_renamed_file_is_compared_with_the_old_file() {
+    let dir = repository();
+    git(dir.path(), &["mv", "a.txt", "b.txt"]);
+    let status = Git::default().status(dir.path()).unwrap();
+    let open = HashMap::from([(status.root.join("b.txt"), "a\nb\nc\nTYPED\n".to_owned())]);
+
+    let files = compare(&Git::default(), &status.root, &status.entries, &open);
+
+    let What::Renamed { blocks, .. } = &file(&files, "b.txt").what else {
+        panic!("{files:?}");
+    };
+    assert_eq!(blocks[0].added, lines_of(&["TYPED"]));
+}
+
+#[test]
+fn a_renamed_file_that_is_gone_from_the_disk_is_the_old_one_deleted() {
+    let dir = repository();
+    git(dir.path(), &["mv", "gone.txt", "moved.txt"]);
+    std::fs::remove_file(dir.path().join("moved.txt")).unwrap();
 
     let files = compare_all(dir.path(), &HashMap::new());
 
@@ -192,7 +247,7 @@ fn a_renamed_file_is_a_deleted_one_and_a_new_one() {
         file(&files, "gone.txt").what,
         What::Deleted { .. }
     ));
-    assert!(matches!(file(&files, "moved.txt").what, What::New { .. }));
+    assert!(!files.iter().any(|f| matches!(f.what, What::Renamed { .. })));
 }
 
 #[test]
@@ -221,7 +276,7 @@ fn an_open_file_with_unsaved_changes_is_listed_though_git_does_not_list_it() {
     let What::Blocks { blocks, .. } = &file(&files, "a.txt").what else {
         panic!("{files:?}");
     };
-    assert_eq!(blocks[0].added, lines(&["TYPED"]));
+    assert_eq!(blocks[0].added, lines_of(&["TYPED"]));
 }
 
 #[test]

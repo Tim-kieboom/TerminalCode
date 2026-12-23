@@ -32,8 +32,19 @@ pub(crate) enum What {
         /// The text in `HEAD`, for the side of a split view that shows the old text.
         head: Arc<str>,
     },
-    /// `HEAD` does not have it (untracked, newly added or the new name of a renamed file):
-    /// every line is new.
+    /// It is in `HEAD` under another name (`from`, and `to` now, both from the root of the
+    /// repository): a staged rename, with the lines that differ from the old file (none for a
+    /// rename alone).
+    Renamed {
+        from: PathBuf,
+        to: PathBuf,
+        blocks: Vec<ChangedBlock>,
+        /// How many lines the file has now.
+        lines: usize,
+        /// The text of the old file in `HEAD`, for the side of a split view that shows it.
+        head: Arc<str>,
+    },
+    /// `HEAD` does not have it (untracked or newly added): every line is new.
     New { lines: usize },
     /// It is gone from the disk: its text in `HEAD`, line by line.
     Deleted { old: Vec<String> },
@@ -98,8 +109,28 @@ pub(crate) fn compare(
             files.extend(untracked(&path));
             continue;
         }
-        // The old name of a renamed file is gone: a deleted file.
         if let (Some(original), Some(Kind::Renamed)) = (&entry.original, renamed(entry.change)) {
+            // The file as it is now against the old file in `HEAD`: only what changed in the
+            // move shows, and a move alone is one note.
+            let against_old = compared(git, root, original, &path, open);
+            if let What::Blocks {
+                blocks,
+                lines,
+                head,
+            } = against_old.what
+            {
+                let what = What::Renamed {
+                    from: original.clone(),
+                    to: entry.path.clone(),
+                    blocks,
+                    lines,
+                    head,
+                };
+                files.push(ChangedFile { path, what });
+                continue;
+            }
+            // It cannot be compared with the old file (it is gone from the disk, not text):
+            // the old name is a deleted file and the new one is on its own.
             files.push(compared(git, root, original, &root.join(original), open));
         }
         files.push(compared(git, root, &entry.path, &path, open));

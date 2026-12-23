@@ -80,8 +80,9 @@ pub(crate) struct ExcerptItem {
     /// The text of the file in `HEAD`, for the split view's old side (an empty text for a file
     /// that is all new).
     pub(crate) base: Option<Arc<str>>,
-    /// The file is gone from the disk: the snippet is `above` alone, there is no document and
-    /// the cursor never goes there.
+    /// The file is gone from the disk, or only moved and has no change to show: the snippet is
+    /// `above` alone (the lines that are gone, if any), there is no document and the cursor
+    /// never goes there.
     pub(crate) deleted: bool,
     /// The text the snippet is made of when it is not a file on the disk (a file as a commit
     /// had it): a read-only document of its own, with no path.

@@ -67,6 +67,8 @@ enum Kind {
     Added,
     Deleted,
     Modified,
+    /// Moved from the path (and perhaps changed).
+    Renamed,
     Other,
 }
 
@@ -153,7 +155,7 @@ impl Git {
             "-r",
             "--name-status",
             "-z",
-            "--no-renames",
+            "-M",
             "--no-commit-id",
         ];
         match &parent {
@@ -169,7 +171,7 @@ impl Git {
         let files = changes
             .into_iter()
             .take(MAX_FILES)
-            .map(|(kind, path)| self.commit_file(root, &hash, parent.as_deref(), kind, path))
+            .map(|change| self.commit_file(root, &hash, parent.as_deref(), change))
             .collect();
         Ok(CommitDiff {
             hash,
@@ -184,22 +186,23 @@ impl Git {
         root: &std::path::Path,
         hash: &str,
         parent: Option<&str>,
-        kind: Kind,
-        path: String,
+        change: NameStatus,
     ) -> CommitFile {
+        let NameStatus { kind, path, from } = change;
         let file = |what, text| CommitFile {
             path: PathBuf::from(&path),
             what,
             text,
         };
         let skipped = |reason: &str| file(What::Skipped(reason.to_owned()), None);
-        let text_in = |rev: &str| match self.object_text(root, &format!("{rev}:{path}")) {
+        let text_of = |rev: &str, at: &str| match self.object_text(root, &format!("{rev}:{at}")) {
             Ok(HeadText::Text(text)) => Ok(text),
             Ok(HeadText::NotInHead) => Err("not found in the commit".to_owned()),
             Ok(HeadText::NotText) => Err("not text".to_owned()),
             Ok(HeadText::TooLarge) => Err("too large to compare".to_owned()),
             Err(error) => Err(error.to_string()),
         };
+        let text_in = |rev: &str| text_of(rev, &path);
         let old = || match parent {
             Some(parent) => text_in(parent),
             None => Err("no parent".to_owned()),
@@ -239,24 +242,75 @@ impl Git {
                 }
                 (Err(reason), _) | (_, Err(reason)) => skipped(&reason),
             },
+            Kind::Renamed => {
+                let from = from.unwrap_or_default();
+                let old = match parent {
+                    Some(parent) => text_of(parent, &from),
+                    None => Err("no parent".to_owned()),
+                };
+                match (old, text_in(hash)) {
+                    (Ok(old), Ok(new)) => {
+                        if split_lines(&new).len() > MAX_DIFF_LINES || new.len() > MAX_DIFF_BYTES {
+                            return skipped("too large to compare");
+                        }
+                        file(
+                            What::Renamed {
+                                from: PathBuf::from(&from),
+                                to: PathBuf::from(&path),
+                                blocks: changed_blocks(&old, &new),
+                                lines: split_lines(&new).len(),
+                                head: Arc::from(old),
+                            },
+                            Some(Arc::from(new)),
+                        )
+                    }
+                    (Err(reason), _) | (_, Err(reason)) => skipped(&reason),
+                }
+            }
             Kind::Other => skipped("not a plain file"),
         }
     }
 }
 
-/// The paths of `git diff-tree --name-status -z`: a status, a path, a status, ...
-fn parse_name_status(bytes: &[u8]) -> Vec<(Kind, String)> {
+/// One line of `git diff-tree --name-status -z`.
+struct NameStatus {
+    kind: Kind,
+    /// The path in the commit.
+    path: String,
+    /// Where a renamed file was.
+    from: Option<String>,
+}
+
+/// The output of `git diff-tree --name-status -z -M`: a status and a path, and for a rename or
+/// a copy the old path and then the new one.
+fn parse_name_status(bytes: &[u8]) -> Vec<NameStatus> {
     let text = String::from_utf8_lossy(bytes);
     let mut parts = text.split('\0').filter(|part| !part.is_empty());
     let mut files = Vec::new();
-    while let (Some(status), Some(path)) = (parts.next(), parts.next()) {
+    while let Some(status) = parts.next() {
+        let moved = matches!(status.chars().next(), Some('R' | 'C'));
+        let Some(first) = parts.next() else {
+            break;
+        };
+        let (from, path) = match moved {
+            true => match parts.next() {
+                Some(path) => (Some(first), path),
+                None => break,
+            },
+            false => (None, first),
+        };
         let kind = match status.chars().next() {
             Some('A') => Kind::Added,
             Some('D') => Kind::Deleted,
             Some('M') => Kind::Modified,
+            Some('R') => Kind::Renamed,
             _ => Kind::Other,
         };
-        files.push((kind, path.to_owned()));
+        files.push(NameStatus {
+            kind,
+            path: path.to_owned(),
+            from: from.map(str::to_owned),
+        });
     }
     files
 }
