@@ -240,7 +240,7 @@ fn a_failed_reload_leaves_the_buffer_as_it_was() {
     let (_dir, path) = file_with("one\n");
     let mut buffer = Buffer::open(&path).unwrap();
     type_text(&mut buffer, "mine ");
-    fs::write(&path, [0xff, 0xfe]).unwrap();
+    fs::write(&path, [0xff, 0xff]).unwrap();
 
     let error = buffer.reload().unwrap_err();
 

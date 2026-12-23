@@ -38,6 +38,7 @@ mod definition;
 mod diagnostics;
 mod dividers;
 mod editing;
+mod encoding;
 mod errors_view;
 mod excerpt;
 mod formatting;
@@ -169,6 +170,8 @@ pub(crate) struct App {
     plugins: plugins::Plugins,
     /// Run: the list of configurations, the active one and what is being built.
     runs: run::Runs,
+    /// What the open list of encodings is for.
+    encoding_pick: Option<encoding::Pick>,
     /// The debug session.
     debug: debug::Debugging,
     /// The last session of the project folder, waiting for the answer to the question
@@ -252,6 +255,7 @@ impl App {
             git: git::Tracking::default(),
             plugins: plugins::Plugins::default(),
             runs: run::Runs::default(),
+            encoding_pick: None,
             debug: debug::Debugging::default(),
             pending_session: None,
             saved: Saved::new([true, false, true, true]),

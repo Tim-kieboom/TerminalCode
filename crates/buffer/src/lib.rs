@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use ropey::Rope;
 use unicode_segmentation::UnicodeSegmentation;
 
+pub use encoding::{Encoding, Unmappable};
 pub use error::BufferError;
 pub use file::DiskChange;
 pub use file::FileError;
@@ -20,6 +21,7 @@ pub use position::Position;
 pub use selection::{Selection, Selections};
 
 mod edit;
+mod encoding;
 mod error;
 mod file;
 mod history;
@@ -41,6 +43,8 @@ pub struct Buffer {
     version: u64,
     saved_version: u64,
     line_ending: LineEnding,
+    /// How the file's bytes were read, and are written back.
+    encoding: Encoding,
     path: Option<PathBuf>,
     history: History,
     edit_log: Vec<EditInfo>,
@@ -65,6 +69,7 @@ impl Buffer {
             version: 0,
             saved_version: 0,
             line_ending: LineEnding::detect(text),
+            encoding: Encoding::Utf8,
             path: None,
             history: History::default(),
             edit_log: Vec::new(),
@@ -153,6 +158,22 @@ impl Buffer {
 
     pub fn line_ending(&self) -> LineEnding {
         self.line_ending
+    }
+
+    /// Makes new lines, and the lines the editor adds, end this way. The text is
+    /// not touched: converting it is an edit the caller makes.
+    pub fn set_line_ending(&mut self, line_ending: LineEnding) {
+        self.line_ending = line_ending;
+    }
+
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+
+    /// Makes the next save write this encoding. The text does not change, so this
+    /// is not an edit; whether the text fits is found when saving.
+    pub fn set_encoding(&mut self, encoding: Encoding) {
+        self.encoding = encoding;
     }
 
     pub fn path(&self) -> Option<&Path> {

@@ -32,8 +32,13 @@ impl Render<AppState> for StatusBar {
                 ""
             };
             let run = run_text(state);
+            let format = state
+                .workspace()
+                .active_format_label()
+                .map(|label| format!("  {label}"))
+                .unwrap_or_default();
             format!(
-                " {}  Ln {}, Col {}{branch}{server}{run}{formatting} -- quit: Ctr+Q, commandPallet: f1",
+                " {}  Ln {}, Col {}{format}{branch}{server}{run}{formatting} -- quit: Ctr+Q, commandPallet: f1",
                 editor.display_name(),
                 head.line + 1,
                 head.column + 1

@@ -21,6 +21,14 @@ impl LineEnding {
         }
     }
 
+    /// The name shown in the status bar.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Lf => "LF",
+            Self::Crlf => "CRLF",
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Lf => "\n",

@@ -1,7 +1,7 @@
 //! Opening, finding and closing documents, and what is known about them.
 
 use super::{Document, EditEvent, SaveHygiene, Workspace};
-use crate::buffer::{Buffer, FileError};
+use crate::buffer::{Buffer, Encoding, FileError};
 use crate::components::editor::{AutoClose, IndentPrefs, ViewState, display_name};
 use crate::components::popups::quit_prompt::Item;
 use crate::files::paths::canonical;
@@ -106,6 +106,27 @@ impl Workspace {
             return Ok(());
         };
         self.show_document(document);
+        self.remember_recent(path);
+        Ok(())
+    }
+
+    /// Opens the file at `path` as `encoding`, in a tab, locked when `read_only`. A file that is
+    /// open already is shown as it is: the encoding is asked for again with "Reopen with Encoding".
+    pub(crate) fn open_path_as(
+        &mut self,
+        path: &Path,
+        encoding: Encoding,
+        read_only: bool,
+    ) -> Result<(), FileError> {
+        if let Some(document) = self.document_of_path(path) {
+            self.show_document(document);
+            return Ok(());
+        }
+        let mut buffer = Buffer::open_as(path, encoding)?;
+        if read_only {
+            buffer.lock();
+        }
+        self.open_buffer(buffer);
         self.remember_recent(path);
         Ok(())
     }

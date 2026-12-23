@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use super::App;
+use super::encoding::Purpose;
 use crate::app::state::{Focus, Popup};
+use crate::buffer::LineEnding;
 use crate::components::workspace::CloseScope;
 use crate::error::IdeResult;
 use crate::event::action::Action;
@@ -198,6 +200,7 @@ impl App {
             Popup::Definitions(_) => return self.handle_definitions_key(key),
             Popup::Actions(_) => return self.handle_actions_key(key),
             Popup::RunPicker(_) => return self.handle_run_picker_key(key),
+            Popup::EncodingPicker(_) => return self.handle_encoding_key(key),
             Popup::RootPassword(_) => return self.handle_root_key(key),
             Popup::Palette(_) => return self.handle_palette_key(key),
             Popup::Finder(_) => return self.handle_finder_key(key),
@@ -468,6 +471,10 @@ impl App {
             Action::Run => self.run_active(),
             Action::ChooseRun => self.choose_run(),
             Action::OpenLaunchFile => self.open_launch_file(),
+            Action::ReopenWithEncoding => self.ask_encoding(Purpose::Reopen),
+            Action::SaveWithEncoding => self.ask_encoding(Purpose::SaveAs),
+            Action::ConvertToLf => self.convert_line_endings(LineEnding::Lf),
+            Action::ConvertToCrlf => self.convert_line_endings(LineEnding::Crlf),
             Action::GitOpenDiff => self.open_diff_of_active(),
             Action::ExcerptOpenDemo => self.open_excerpt_demo(),
             Action::ExcerptOpenErrors => self.open_excerpt_errors(),

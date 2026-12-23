@@ -158,6 +158,8 @@ pub(crate) enum Popup {
     Actions(ActionList),
     /// The picker of run configurations (the same box as the actions).
     RunPicker(ActionList),
+    /// The list of encodings (and the question about a file that is not UTF-8): the same box.
+    EncodingPicker(ActionList),
     RootPassword(RootPrompt),
     Palette(Palette),
     Finder(Finder),

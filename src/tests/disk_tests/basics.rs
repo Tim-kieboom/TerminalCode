@@ -225,7 +225,7 @@ fn a_change_to_an_unrelated_file_does_nothing() {
 #[test]
 fn a_file_that_became_unreadable_is_an_error_and_the_text_stays() {
     let (mut app, _dir, path) = app_with_file("old\n");
-    fs::write(&path, [0xff, 0xfe]).unwrap();
+    fs::write(&path, [0xff, 0xff]).unwrap();
 
     changed(&mut app, &path);
 

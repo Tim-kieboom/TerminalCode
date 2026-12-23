@@ -267,6 +267,16 @@ pub(crate) enum Action {
     /// Opens the picker of run configurations; the one chosen is run, and becomes the one
     /// the Run key starts.
     ChooseRun,
+    /// Reads the file of the tab again as an encoding chosen from a list (unsaved changes
+    /// are asked to be saved first: the text is what the bytes mean in that encoding).
+    ReopenWithEncoding,
+    /// Saves the file of the tab as an encoding chosen from a list; a character it cannot
+    /// hold refuses the save.
+    SaveWithEncoding,
+    /// Makes every line break of the tab LF, as one undo step.
+    ConvertToLf,
+    /// Makes every line break of the tab CRLF, as one undo step.
+    ConvertToCrlf,
     /// Opens `.trcode/launch.toml` of the project for editing, made from a template with
     /// examples when it is not there yet.
     OpenLaunchFile,
@@ -555,6 +565,10 @@ impl Action {
             Self::Run => "Run: Run",
             Self::ChooseRun => "Run: Choose Configuration...",
             Self::OpenLaunchFile => "Run: Open Launch File",
+            Self::ReopenWithEncoding => "File: Reopen with Encoding...",
+            Self::SaveWithEncoding => "File: Save with Encoding...",
+            Self::ConvertToLf => "Edit: Convert Line Endings to LF",
+            Self::ConvertToCrlf => "Edit: Convert Line Endings to CRLF",
             Self::GitOpenDiff => "Git: Open Diff",
             Self::ExcerptOpenDemo => "Excerpt: Open Demo",
             Self::ExcerptOpenErrors => "Excerpt: Open Errors",
@@ -736,6 +750,10 @@ impl Action {
             Self::Run,
             Self::ChooseRun,
             Self::OpenLaunchFile,
+            Self::ReopenWithEncoding,
+            Self::SaveWithEncoding,
+            Self::ConvertToLf,
+            Self::ConvertToCrlf,
             Self::GitOpenDiff,
             Self::ExcerptOpenDemo,
             Self::ExcerptOpenErrors,

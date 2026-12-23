@@ -213,6 +213,29 @@ impl AppState {
         }
     }
 
+    /// Opens the list of encodings.
+    pub(crate) fn open_encoding_picker(&mut self, list: ActionList) {
+        self.popup = Popup::EncodingPicker(list);
+    }
+
+    pub(crate) fn encoding_picker_mut(&mut self) -> Option<&mut ActionList> {
+        match &mut self.popup {
+            Popup::EncodingPicker(list) => Some(list),
+            _ => None,
+        }
+    }
+
+    /// Closes the list of encodings.
+    pub(crate) fn take_encoding_picker(&mut self) -> Option<ActionList> {
+        if !matches!(self.popup, Popup::EncodingPicker(_)) {
+            return None;
+        }
+        match std::mem::take(&mut self.popup) {
+            Popup::EncodingPicker(list) => Some(list),
+            _ => None,
+        }
+    }
+
     /// Opens the box with the diagnostics of a line, closing any other popup.
     pub(crate) fn open_diagnostic_popup(&mut self, popup: DiagnosticPopup) {
         self.popup = Popup::Diagnostics(popup);

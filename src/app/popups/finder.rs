@@ -100,7 +100,7 @@ impl App {
             false => self.state.workspace_mut().open_path(&target.path),
         };
         if let Err(error) = opened {
-            self.state.notify_error(error.to_string());
+            self.open_failed(&target.path, &error);
             return;
         }
         let Some(line) = target.line else {

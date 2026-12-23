@@ -63,7 +63,7 @@ impl App {
         match self.state.workspace_mut().open_path(path) {
             Ok(()) => Ok(()),
             Err(error) => {
-                self.state.notify_error(error.to_string());
+                self.open_failed(path, &error);
                 Ok(())
             }
         }

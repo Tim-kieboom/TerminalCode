@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::{DocumentId, SaveHygiene, Workspace, canonical};
-use crate::buffer::{Buffer, DiskChange, FileError, Selection, Selections};
+use crate::buffer::{Buffer, DiskChange, Encoding, FileError, Selection, Selections};
 
 /// What was done about a document whose file changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,10 +118,23 @@ impl Workspace {
     /// to the nearest place that still exists (the line and column it was on,
     /// clamped).
     fn reload_document(&mut self, id: DocumentId) -> Result<(), FileError> {
+        self.reload_document_as(id, None)
+    }
+
+    /// [`Workspace::reload_document`], reading the file as `encoding` when one is asked for
+    /// (and as it announces itself otherwise).
+    pub(super) fn reload_document_as(
+        &mut self,
+        id: DocumentId,
+        encoding: Option<Encoding>,
+    ) -> Result<(), FileError> {
         let Some(doc) = self.documents.get_mut(&id) else {
             return Ok(());
         };
-        doc.buffer.reload()?;
+        match encoding {
+            Some(encoding) => doc.buffer.reload_as(encoding)?,
+            None => doc.buffer.reload()?,
+        }
         doc.reloads += 1;
         doc.warned = None;
         doc.last_editor = None;

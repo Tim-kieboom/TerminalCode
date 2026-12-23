@@ -29,6 +29,10 @@ A summary of 0.1.0 to 0.29.0, which is the editor 1.0.0 is made from.
   commit, fetch, pull, push, changes, history) is a plugin.
 - **Debugging and running:** run configurations and `.trcode/launch.toml`, breakpoints, stepping, watches, hover values and
   a toolbar, with adapters from plugins (Rust bundled; Python, Go, C, C++ and C# as plugins).
+- **Files as they are:** a file keeps its encoding (UTF-8, UTF-8 with a BOM, UTF-16 with a BOM, and the legacy ones of
+  "File: Reopen with Encoding...") and its line ending; the status bar shows both; a file that is not UTF-8 asks what to
+  do; a character an encoding cannot hold refuses the save. Trailing whitespace and the final newline on save, and
+  `.editorconfig` for indentation and those two.
 - **The excerpt tab:** editable snippets of many files, used for the project-wide problems and changes, and read-only
   for a commit.
 - **Everywhere:** Linux, Windows and macOS builds, 64-bit ARM for a Raspberry Pi, a Nix flake, and tests that measure

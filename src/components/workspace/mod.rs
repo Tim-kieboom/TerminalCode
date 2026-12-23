@@ -42,6 +42,7 @@ mod diff;
 mod disk;
 mod documents;
 mod editing;
+mod encoding;
 mod excerpt;
 mod git_lines;
 mod highlights;
