@@ -646,3 +646,103 @@ fn both_sides_of_a_commit_are_colored_by_the_language_of_the_file() {
     assert_eq!(color_of(&rig.terminal, "fn old"), Some(KEYWORD));
     assert_eq!(color_of(&rig.terminal, "fn new"), Some(KEYWORD));
 }
+
+// --- many hunks in one file, and a refresh as the real loop runs ---
+
+impl Rig {
+    fn refresh_changes(&mut self) {
+        self.app.run_action(Action::ExcerptRefresh);
+        self.pump_until("the comparison", |event| {
+            matches!(event, Event::GitChanges { .. })
+        });
+    }
+
+    /// Runs as the real loop does: draws only when the app asked for a frame, and takes what
+    /// the workers send, until nothing more comes for a while.
+    fn settle(&mut self) {
+        let mut quiet_since = Instant::now();
+        loop {
+            if self.app.needs_redraw() {
+                let app = &mut self.app;
+                self.terminal
+                    .draw(|frame| prepare_and_render(frame, app.state_mut()))
+                    .unwrap();
+                self.app.mark_drawn();
+                quiet_since = Instant::now();
+            }
+            match self.events.try_recv() {
+                Ok(event) => {
+                    self.app.handle_event(event);
+                    quiet_since = Instant::now();
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(2)),
+            }
+            if quiet_since.elapsed() > Duration::from_millis(400) {
+                return;
+            }
+        }
+    }
+}
+
+/// A file of `count` functions, 30 lines apart, with `name` in each.
+fn spread(name: &str, count: usize) -> String {
+    (0..count)
+        .map(|n| {
+            let filler: String = (0..28).map(|line| format!("// {n} {line}\n")).collect();
+            format!("fn {name}{n}() {{}}\n{filler}")
+        })
+        .collect()
+}
+
+#[test]
+fn every_hunk_of_a_file_with_many_of_them_is_colored_on_both_sides() {
+    use super::highlight_tests::{KEYWORD, color_of};
+    // Twelve hunks in one file: more than the eight places the worker used to be asked about.
+    let mut rig = rig_of("a.rs", &spread("old", 12), &spread("new", 12));
+    rig.terminal = Terminal::new(TestBackend::new(120, 400)).unwrap();
+    rig.open_changes();
+
+    rig.settle();
+
+    for n in 0..12 {
+        for (side, name) in [("old", "old"), ("new", "new")] {
+            let text = format!("fn {name}{n}(");
+            assert_eq!(
+                color_of(&rig.terminal, &text),
+                Some(KEYWORD),
+                "{side} side of hunk {n}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_refresh_colors_the_old_side_again_without_a_key_press() {
+    use super::highlight_tests::{KEYWORD, color_of};
+    let mut rig = rig_of(
+        "a.rs",
+        "fn old() {}\nfn keep() {}\n",
+        "fn new() {}\nfn keep() {}\n",
+    );
+    rig.open_changes();
+    rig.settle();
+    assert_eq!(
+        color_of(&rig.terminal, "fn old"),
+        Some(KEYWORD),
+        "after open"
+    );
+
+    rig.refresh_changes();
+    rig.settle();
+
+    assert_eq!(
+        color_of(&rig.terminal, "fn new"),
+        Some(KEYWORD),
+        "after refresh: new"
+    );
+    assert_eq!(
+        color_of(&rig.terminal, "fn old"),
+        Some(KEYWORD),
+        "after refresh: old"
+    );
+}
