@@ -746,3 +746,103 @@ fn a_refresh_colors_the_old_side_again_without_a_key_press() {
         "after refresh: old"
     );
 }
+
+// --- a deleted file in the Changes tab ---
+
+impl Rig {
+    /// The wheel turned `notches` times down over the middle of the pane.
+    fn wheel_down(&mut self, notches: usize) {
+        for _ in 0..notches {
+            self.app.handle_input(crossterm::event::Event::Mouse(
+                crossterm::event::MouseEvent {
+                    kind: crossterm::event::MouseEventKind::ScrollDown,
+                    column: 50,
+                    row: 10,
+                    modifiers: crossterm::event::KeyModifiers::NONE,
+                },
+            ));
+        }
+        self.settle();
+    }
+}
+
+/// A repository with `a.txt` and `c.txt` changed and `b_big.rs`, of 60 lines, deleted.
+fn rig_with_a_big_deleted_file() -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    let big: String = (0..60)
+        .map(|n| format!("line {n} of the big file\n"))
+        .collect();
+    std::fs::write(root.join("a.txt"), "one\ntwo\n").unwrap();
+    std::fs::write(root.join("b_big.rs"), &big).unwrap();
+    std::fs::write(root.join("c.txt"), "three\nfour\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "first"]);
+    std::fs::write(root.join("a.txt"), "one\nTWO\n").unwrap();
+    std::fs::remove_file(root.join("b_big.rs")).unwrap();
+    std::fs::write(root.join("c.txt"), "three\nFOUR\n").unwrap();
+    let mut state = AppState::default();
+    state.open_project(root).unwrap();
+    state
+        .workspace_mut()
+        .open_path(&root.join("a.txt"))
+        .unwrap();
+    let (tx, events) = mpsc::channel(1024);
+    let mut rig = Rig {
+        app: App::new(state).with_events(tx),
+        events,
+        terminal: Terminal::new(TestBackend::new(100, 24)).unwrap(),
+        dir,
+    };
+    rig.app.git_changed();
+    rig.refresh_git();
+    rig.open_changes();
+    rig.settle();
+    rig
+}
+
+/// The numbers of the deleted file's lines on the screen, top to bottom.
+fn deleted_lines_shown(screen: &str) -> Vec<usize> {
+    screen
+        .lines()
+        .filter_map(|row| {
+            let rest = row.split(" - line ").nth(1)?;
+            rest.split_whitespace().next()?.parse().ok()
+        })
+        .collect()
+}
+
+#[test]
+fn the_wheel_scrolls_the_lines_of_a_deleted_file_it_does_not_cut_them_off_below() {
+    let mut rig = rig_with_a_big_deleted_file();
+    rig.wheel_down(2);
+    rig.wheel_down(2);
+
+    let shown = deleted_lines_shown(&rig.screen());
+
+    // The wheel moves three rows a notch, so four notches have taken twelve rows off the top,
+    // the file's first line among them, and the rest follows without a gap.
+    let first = shown[0];
+    assert!(
+        first > 3,
+        "the file did not move: it starts at line {first}"
+    );
+    let wanted: Vec<usize> = (first..first + shown.len()).collect();
+    assert_eq!(shown, wanted, "the lines are one run");
+}
+
+#[test]
+fn the_end_of_a_deleted_file_is_reached_and_the_next_file_follows_it() {
+    let mut rig = rig_with_a_big_deleted_file();
+
+    rig.wheel_down(16);
+
+    let screen = rig.screen();
+    let shown = deleted_lines_shown(&screen);
+    assert_eq!(shown.last(), Some(&59), "its last line is shown: {screen}");
+    assert!(
+        screen.contains("c.txt (1-1)"),
+        "the next file follows: {screen}"
+    );
+}

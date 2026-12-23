@@ -1346,7 +1346,14 @@ impl Workspace {
             let is_active = *index == excerpt.active;
             let Some(loaded) = &snippet.loaded else {
                 match snippet.item.deleted {
-                    true => draw_deleted(frame, theme, snippet, *rect, &outer, excerpt.split),
+                    true => {
+                        // Scrolled into, its first rows are above the top, as a file's are.
+                        let skip = match *index == excerpt.first {
+                            true => excerpt.inner,
+                            false => 0,
+                        };
+                        draw_deleted(frame, theme, snippet, *rect, &outer, excerpt.split, skip)
+                    }
                     false => draw_unread(frame, theme, snippet, *rect, &outer),
                 }
                 continue;
@@ -1462,7 +1469,8 @@ fn draw_removed(frame: &mut Frame, theme: &Theme, removed: &[String], inner: Rec
     );
 }
 
-/// A file that is gone from the disk: its title and what it had, in red.
+/// A file that is gone from the disk: its title and what it had, in red, from the row `skip`
+/// (the rows above the top of the pane when it is scrolled into).
 fn draw_deleted(
     frame: &mut Frame,
     theme: &Theme,
@@ -1470,6 +1478,7 @@ fn draw_deleted(
     area: Rect,
     pane_frame: &PaneFrame,
     split: bool,
+    skip: usize,
 ) {
     let name = snippet.item.path.file_name().map_or_else(
         || snippet.item.path.display().to_string(),
@@ -1487,7 +1496,8 @@ fn draw_deleted(
         true => super::diff::sides_of(inner).0,
         false => inner,
     };
-    draw_removed(frame, theme, &snippet.item.above, inner);
+    let above = &snippet.item.above;
+    draw_removed(frame, theme, &above[skip.min(above.len())..], inner);
 }
 
 /// The first snippet at or after `from` that has a document to put the cursor in, else the
