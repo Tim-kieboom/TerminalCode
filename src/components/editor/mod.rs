@@ -36,10 +36,20 @@ mod wrap_ops;
 
 /// File name for titles and the status bar, with `[+]` when modified.
 pub(crate) fn display_name(buffer: &Buffer) -> String {
-    let name = buffer
-        .path()
-        .and_then(|path| path.file_name())
-        .map(|name| name.to_string_lossy())
+    display_name_as(buffer, None)
+}
+
+/// [`display_name`] with `name` written in the place of the file name (a tab that needs
+/// part of its path to differ from another).
+pub(crate) fn display_name_as(buffer: &Buffer, name: Option<&str>) -> String {
+    let name = name
+        .map(std::borrow::Cow::Borrowed)
+        .or_else(|| {
+            buffer
+                .path()
+                .and_then(|path| path.file_name())
+                .map(|name| name.to_string_lossy())
+        })
         .or_else(|| buffer.title().map(std::borrow::Cow::Borrowed))
         .unwrap_or_else(|| "[no name]".into());
 

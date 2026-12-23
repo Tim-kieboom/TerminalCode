@@ -4,14 +4,15 @@ use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::{AppState, Focus};
-use crate::components::editor::{EditorRef, display_name, render as editor_render};
+use crate::components::editor::{EditorRef, display_name_as, render as editor_render};
 use crate::components::text::truncate;
 use crate::ui::Render;
 use crate::ui::layout::Placement;
 use crate::ui::pane_frame::PaneFrame;
 use crate::ui::theme::Theme;
 
-use super::{Tab, Workspace, diff};
+use super::tab_names::distinguishing_tails;
+use super::{Pane, Tab, Workspace, diff};
 
 impl Render<AppState> for Workspace {
     /// Lays the panes out inside the placement, then lets each pane's active
@@ -46,6 +47,7 @@ impl Render<AppState> for Workspace {
                     pane.overflow.1,
                 );
             }
+            let titles = self.tab_titles(pane);
             for (index, (tab, rect)) in pane.tabs.iter().zip(&pane.tab_rects).enumerate() {
                 if rect.width == 0 {
                     continue;
@@ -53,7 +55,7 @@ impl Render<AppState> for Workspace {
 
                 let pin = if tab.pinned { PIN } else { "" };
                 let label = truncate(
-                    &format!(" {pin}{} ", self.tab_title(tab)),
+                    &format!(" {pin}{} ", titles[index]),
                     usize::from(rect.width),
                 );
                 let slot = if index == pane.active {
@@ -142,7 +144,7 @@ const PIN: &str = "◆ ";
 impl Workspace {
     /// What a tab says: the file name, a mark for unsaved changes and a note
     /// when the file changed on disk under them.
-    fn tab_title(&self, tab: &Tab) -> String {
+    fn tab_title(&self, tab: &Tab, qualified: Option<&str>) -> String {
         let document = tab.document;
         let doc = &self.documents[&document];
         let read_only = if doc.read_only { " [read-only]" } else { "" };
@@ -152,18 +154,36 @@ impl Workspace {
         let diff = if tab.diff.is_some() { " (diff)" } else { "" };
         format!(
             "{}{diff}{read_only}{}",
-            display_name(&doc.buffer),
+            display_name_as(&doc.buffer, qualified),
             self.disk_note(document)
         )
     }
 
+    /// What each tab of `pane` says. A file whose name another tab of the pane shares
+    /// has the end of its path in front of the name.
+    pub(super) fn tab_titles(&self, pane: &Pane) -> Vec<String> {
+        let paths: Vec<_> = pane
+            .tabs
+            .iter()
+            .map(|tab| self.documents[&tab.document].buffer.path())
+            .collect();
+        let tails = distinguishing_tails(&paths);
+        pane.tabs
+            .iter()
+            .zip(&tails)
+            .map(|(tab, tail)| self.tab_title(tab, tail.as_deref()))
+            .collect()
+    }
+
     fn layout_pane(&mut self, index: usize, area: Rect, frame: &PaneFrame) {
+        let titles = self.tab_titles(&self.panes[index]);
         let labels: Vec<String> = self.panes[index]
             .tabs
             .iter()
-            .map(|tab| {
+            .zip(&titles)
+            .map(|(tab, title)| {
                 let pin = if tab.pinned { PIN } else { "" };
-                format!(" {pin}{} ", self.tab_title(tab))
+                format!(" {pin}{title} ")
             })
             .collect();
 

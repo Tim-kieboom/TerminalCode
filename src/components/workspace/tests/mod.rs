@@ -8,3 +8,4 @@ mod mouse_tests;
 mod pane_tests;
 mod render_tests;
 mod tab_tests;
+mod tab_names_tests;

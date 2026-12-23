@@ -53,6 +53,7 @@ mod recovery;
 mod render;
 mod session;
 mod tab_move;
+mod tab_names;
 mod tabs;
 #[cfg(test)]
 mod tests;

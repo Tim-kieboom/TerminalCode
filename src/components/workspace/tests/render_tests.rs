@@ -261,3 +261,33 @@ fn a_roomy_tab_bar_shows_no_markers() {
         "{first_line}"
     );
 }
+
+fn buffer_at(path: &str) -> Buffer {
+    let mut buffer = Buffer::from_text("x");
+    buffer.set_path(std::path::PathBuf::from(path));
+    buffer
+}
+
+#[test]
+fn tabs_with_one_file_name_say_where_they_are() {
+    let mut workspace = Workspace::new(Editor::new(buffer_at("/p/foo/mod.rs")));
+    workspace.open_buffer(buffer_at("/p/bar/mod.rs"));
+    workspace.open_buffer(buffer_at("/p/main.rs"));
+
+    let titles = workspace.tab_titles(&workspace.panes[0]);
+
+    assert_eq!(titles, ["foo/mod.rs", "bar/mod.rs", "main.rs"]);
+}
+
+#[test]
+fn an_unsaved_mark_stays_after_the_longer_name() {
+    let mut workspace = Workspace::new(Editor::new(buffer_at("/p/foo/mod.rs")));
+    workspace.open_buffer(buffer_at("/p/bar/mod.rs"));
+    workspace
+        .with_editor(|editor| editor.insert_text("y"))
+        .unwrap();
+
+    let titles = workspace.tab_titles(&workspace.panes[0]);
+
+    assert_eq!(titles, ["foo/mod.rs", "bar/mod.rs [+]"]);
+}
