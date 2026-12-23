@@ -236,6 +236,6 @@ fn this_repository_has_the_editor_among_its_targets() {
 
     let targets = Targets::fetch(&root).unwrap();
 
-    let editor = TargetId::new("terminal_code", Kind::Bin, "trcode");
+    let editor = TargetId::new("trcode", Kind::Bin, "trcode");
     assert!(targets.get(&editor).is_some(), "{:?}", ids(&targets));
 }

@@ -3,7 +3,7 @@
 //! plugin gives the settings of the adapter): ignored unless asked for.
 //!
 //! ```text
-//! cargo test -p terminal_code --lib real_debug_tests -- --ignored
+//! cargo test -p trcode --lib real_debug_tests -- --ignored
 //! ```
 //!
 //! They need `cargo` too, and `lldb-dap` (LLVM) on the `PATH` (or named by `TRCODE_DEBUG_ADAPTER`).

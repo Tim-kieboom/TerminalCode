@@ -5,7 +5,7 @@
 //! ```text
 //! (in the plugin's repository) cargo build --target wasm32-unknown-unknown --release
 //! TRCODE_PLUGIN_C_DEBUG_DIR=/path/to/trcode-plugin-c-debug \
-//!   cargo test -p terminal_code real_c_debug -- --ignored
+//!   cargo test -p trcode real_c_debug -- --ignored
 //! ```
 //!
 //! It also needs `lldb-dap` (LLVM) and a C and C++ compiler (`cc`, `c++`) on the `PATH`.

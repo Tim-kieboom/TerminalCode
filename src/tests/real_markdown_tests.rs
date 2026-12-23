@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! (in the plugin's repository) cargo build --target wasm32-unknown-unknown --release
-//! TRCODE_PLUGIN_MARKDOWN_DIR=/path/to/trcode-plugin-markdown cargo test -p terminal_code real_markdown -- --ignored --nocapture
+//! TRCODE_PLUGIN_MARKDOWN_DIR=/path/to/trcode-plugin-markdown cargo test -p trcode real_markdown -- --ignored --nocapture
 //! ```
 //!
 //! One of them measures how much fuel the module spends on a document, which is where

@@ -5,7 +5,7 @@
 //! ```text
 //! (in the plugin's repository) cargo build --target wasm32-unknown-unknown --release
 //! TRCODE_PLUGIN_GO_DEBUG_DIR=/path/to/trcode-plugin-go-debug \
-//!   cargo test -p terminal_code real_go_debug -- --ignored
+//!   cargo test -p trcode real_go_debug -- --ignored
 //! ```
 //!
 //! It also needs `go` and delve (`go install github.com/go-delve/delve/cmd/dlv@latest`) on the `PATH`.

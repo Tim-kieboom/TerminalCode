@@ -5,7 +5,7 @@
 //! ```text
 //! (in the plugin's repository) cargo build --target wasm32-unknown-unknown --release
 //! TRCODE_PLUGIN_CSHARP_DEBUG_DIR=/path/to/trcode-plugin-csharp-debug \
-//!   cargo test -p terminal_code real_csharp_debug -- --ignored
+//!   cargo test -p trcode real_csharp_debug -- --ignored
 //! ```
 //!
 //! It also needs `dotnet` (the SDK, 8.0 or later) and `netcoredbg` on the `PATH`. A project that

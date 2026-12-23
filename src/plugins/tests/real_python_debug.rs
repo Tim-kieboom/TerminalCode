@@ -5,7 +5,7 @@
 //! ```text
 //! (in the plugin's repository) cargo build --target wasm32-unknown-unknown --release
 //! TRCODE_PLUGIN_PYTHON_DEBUG_DIR=/path/to/trcode-plugin-python-debug \
-//!   cargo test -p terminal_code real_python_debug -- --ignored
+//!   cargo test -p trcode real_python_debug -- --ignored
 //! ```
 
 use std::fs;

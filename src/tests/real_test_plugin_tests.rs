@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! (in the plugin's repository) cargo build --target wasm32-unknown-unknown --release
-//! TRCODE_PLUGIN_TEST_DIR=/path/to/trcode-plugin-test cargo test -p terminal_code real_test_plugin -- --ignored
+//! TRCODE_PLUGIN_TEST_DIR=/path/to/trcode-plugin-test cargo test -p trcode real_test_plugin -- --ignored
 //! ```
 //!
 //! The one with the Rust adapter also needs `cargo-nextest`.

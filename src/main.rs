@@ -1,8 +1,8 @@
 use std::process::ExitCode;
 
-use terminal_code::error::IdeResult;
-use terminal_code::terminal;
-use terminal_code::{Invocation, help_text, version_text};
+use trcode::error::IdeResult;
+use trcode::terminal;
+use trcode::{Invocation, help_text, version_text};
 
 fn main() -> ExitCode {
     match start() {
@@ -22,13 +22,13 @@ fn start() -> IdeResult {
 
         // A path named wins over `--recent`.
         Invocation::Open { paths, recent } if recent && paths.is_empty() => {
-            let (folder, note) = terminal_code::recent_project();
+            let (folder, note) = trcode::recent_project();
             (folder.into_iter().collect(), note)
         }
         Invocation::Open { paths, .. } => (paths, None),
     };
 
-    let environment = terminal_code::load_project_environment(&paths);
+    let environment = trcode::load_project_environment(&paths);
     let note = match (note, environment) {
         (Some(note), Some(environment)) => Some(format!("{note}; {environment}")),
         (note, environment) => note.or(environment),
@@ -36,7 +36,7 @@ fn start() -> IdeResult {
 
     set_restore_on_panic();
     let (terminal, capabilities) = terminal::init();
-    let result = terminal_code::run(terminal, &paths, capabilities, note);
+    let result = trcode::run(terminal, &paths, capabilities, note);
     terminal::restore();
     match result? {
         Some(folder) => relaunch_in(&folder),

@@ -61,7 +61,7 @@ jobs:
         # subreaper collects them.
         run: |
           tini -s -- cargo test --release --locked -p trcode-syntax plugin_tests
-          tini -s -- cargo test --release --locked -p terminal_code --lib plugins::
+          tini -s -- cargo test --release --locked -p trcode --lib plugins::
       - name: Build
         run: cargo build --release --locked
       - name: glibc the binary needs

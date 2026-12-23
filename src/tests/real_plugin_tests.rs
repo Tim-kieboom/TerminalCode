@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! (in the plugin's repository) cargo build --target wasm32-unknown-unknown --release
-//! TRCODE_PLUGIN_GIT_DIR=/path/to/trcode-plugin-git cargo test -p terminal_code real_plugin -- --ignored
+//! TRCODE_PLUGIN_GIT_DIR=/path/to/trcode-plugin-git cargo test -p trcode real_plugin -- --ignored
 //! ```
 
 use std::fs;

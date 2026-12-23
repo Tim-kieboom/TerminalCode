@@ -3,7 +3,7 @@
 //! GitHub into a folder of its own (nothing of the user's is touched).
 //!
 //! ```text
-//! cargo test -p terminal_code real_bundles -- --ignored
+//! cargo test -p trcode real_bundles -- --ignored
 //! ```
 
 use std::sync::atomic::AtomicBool;

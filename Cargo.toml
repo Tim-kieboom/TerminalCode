@@ -57,7 +57,7 @@ tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "
 trash = "5.2.9"
 
 [package]
-name = "terminal_code"
+name = "trcode"
 description = "A lightweight, keyboard-driven IDE for the terminal"
 version.workspace = true
 edition.workspace = true
