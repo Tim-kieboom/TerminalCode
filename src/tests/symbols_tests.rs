@@ -67,7 +67,9 @@ fn answers(root: Arc<Mutex<String>>) -> Answer {
             Some(query) => json!([{
                 "name": format!("found_{query}"), "kind": 12, "containerName": "util",
                 "location": {
-                    "uri": format!("file://{}/src/lib.rs", root.lock().unwrap()),
+                    "uri": crate::lsp::uri::file_uri(
+                    &std::path::Path::new(&*root.lock().unwrap()).join("src").join("lib.rs"),
+                ),
                     "range": range((6, 3), (6, 9)),
                 },
             }]),
