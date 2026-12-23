@@ -129,7 +129,7 @@ used `anyhow` everywhere instead of typed errors.
   The active contexts are listed most specific first and the first context that knows a sequence answers.
   Bindings are TOML `[[binding]]` tables: `keys` ("ctrl+k ctrl+s" is a sequence), optional `context`, and an
   `action`; a binding with no `action` removes an earlier one. Layers apply in order: built-in defaults, then
-  legacy fallbacks, then the user file (`<config dir>/terminalcode/keymap.toml`, via `dirs`). An invalid user
+  legacy fallbacks, then the user file (`<config dir>/trcode/keymap.toml`, via `dirs`). An invalid user
   file leaves the defaults in place and is reported in the status bar.
 - **Sequences:** `keymap::Resolver` feeds chords through the trie. Result: run an action, wait (pending), or
   unbound. A broken sequence discards its old prefix and retries the new chord on its own, and printable
@@ -267,7 +267,7 @@ used `anyhow` everywhere instead of typed errors.
   optional in 0.1.0); the keymap is its own TOML file (`keymap.toml`, already implemented). Indentation: the editor
   detects tabs vs 2-4 spaces from the file and falls back to 4 spaces; the fallback and the detection switch become
   settings later.
-- `settings.json` first slice (built, `src/settings/`): `<config dir>/terminalcode/settings.json`, JSON with `//` and
+- `settings.json` first slice (built, `src/settings/`): `<config dir>/trcode/settings.json`, JSON with `//` and
   `/* */` comments and trailing commas (a small stripper turns them into spaces, so error line numbers match the file).
   One setting so far, `theme` (the file name of an installed theme, or `null`; see "Built-in themes are templates"); the vim setting waits for the vim layer, which is after 0.1.0. Left-out settings keep their defaults. A setting with the
   wrong type makes the whole file unusable (reported with the setting's name, the defaults are used, and a reload keeps
@@ -672,7 +672,7 @@ Col([
   Two bare siblings is an error, not an equal split, so a forgotten `Fixed(1, ..)` cannot hand half the screen
   to the status bar. Hiding a component is checked at resolve time and is unaffected.
 - **Failure behaviour:** the embedded file failing is a startup panic (the `default_layout_is_valid` test catches
-  it); a user layout file (`<config dir>/terminalcode/layout.ron`, next to `keymap.toml`, loaded by
+  it); a user layout file (`<config dir>/trcode/layout.ron`, next to `keymap.toml`, loaded by
   `config::load_layout`) that fails falls back to the embedded one and the error, with the file name and the tree
   path, goes through `notify_error`, like every user-visible message. A missing file is normal and silent.
 
@@ -690,7 +690,7 @@ the embedded `crates/ui/defaults/default_theme.toml`; there is no user theme fil
   `cyan`, `blue`, `purple`, `pink`, `gold`, plus `comment` and `punctuation`. Flat, so `@green` works in
   any slot and changing `green` retints strings and everything else that uses it. `error` and `red` are two entries
   that may hold the same value.
-- **User file:** `<config dir>/terminalcode/theme.toml`, next to `keymap.toml` and `layout.ron`, layered over the
+- **User file:** `<config dir>/trcode/theme.toml`, next to `keymap.toml` and `layout.ron`, layered over the
   built-in theme. The palette is merged first and `@name` is resolved after, so redefining `accent` retints every
   slot that uses it. A user slot merges key by key with the default slot: `text` and `background` replace;
   `modifiers` replaces the whole list (a union could never remove `bold`). To remove something the default sets,

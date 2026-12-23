@@ -194,13 +194,20 @@ To open a path in the output, hold `ctrl` over it (`src/main.rs`, `src/main.rs:1
 
 ## Configuration
 
-The files live in the `terminalcode` folder of your config directory (`~/.config/terminalcode` on Linux,
-`~/Library/Application Support/terminalcode` on macOS, `%APPDATA%\terminalcode` on Windows). Every one is optional,
+The files live in the `trcode` folder of your config directory (`~/.config/trcode` on Linux,
+`~/Library/Application Support/trcode` on macOS, `%APPDATA%\trcode` on Windows). Every one is optional,
 and TerminalCode applies a file as soon as you save it. From the command palette, `Config: Open Settings`, `Open
 Keymap`, `Open Layout` and `Open Theme` open the file, making it from the built-in default first when it is missing.
 `Config: Reset Settings to Default` (and the same for the keymap, layout and theme) asks first, keeps the file you have as
 `NAME.bak` (an older backup is replaced) and puts the built-in default in its place; `Config: Forget Hidden and Shown Panes`
 does the same for `state.json`.
+
+**Coming from before 1.0:** the folder was called `terminalcode`. The first time a new version starts and finds that folder,
+it **copies** its files into `trcode` (a note says how many), and from then on only `trcode` is read and written. The old folder is
+left as it was, so going back to an older version still finds its files, but what an older version writes there afterwards is not
+picked up, and a file you change in `trcode` is the one that counts. If a file cannot be copied (the note says which), the copy is
+tried again at the next start and nothing already copied is overwritten. The Nix package was `terminal_code`; it is `trcode` now
+and the old name keeps building the same package for every 1.x release.
 
 - **`settings.json`** (comments and trailing commas are allowed). A setting you leave out keeps its default. When a new version adds a setting, trcode adds it to this file for you at the next start or reload, with its default value and its comments after your last entry (nothing of yours is changed, and a setting you delete later stays deleted). It does not touch a file that does not parse, one with a comment after its last entry, one that is open in a tab with unsaved changes, or one it cannot write: it says so, and the defaults apply.
 
