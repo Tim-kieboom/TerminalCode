@@ -48,6 +48,8 @@ pub(super) struct Lsp {
     pub(super) defining: super::definition::Defining,
     /// Where the references the servers gave are asked for, and the last list of them.
     pub(super) referencing: super::references::Referencing,
+    /// What "Go to Symbol" waits for.
+    pub(super) symbolling: super::symbols::Symbolling,
     /// What a rename of a symbol waits for.
     pub(super) renaming: super::rename::Renaming,
     /// What the code actions wait for.
@@ -78,6 +80,7 @@ impl Default for Lsp {
             hovering: super::hover::Hovering::default(),
             defining: super::definition::Defining::default(),
             referencing: super::references::Referencing::default(),
+            symbolling: super::symbols::Symbolling::default(),
             renaming: super::rename::Renaming::default(),
             acting: super::code_actions::Acting::default(),
             lightbulb: super::lightbulb::Lightbulb::default(),
@@ -164,6 +167,7 @@ impl App {
         self.hover_answer();
         self.definition_answer();
         self.references_answer();
+        self.symbols_answer();
         self.rename_answer();
         self.code_actions_answer();
         self.lightbulb_answer();

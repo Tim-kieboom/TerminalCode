@@ -48,6 +48,11 @@ pub fn client_capabilities() -> Value {
                 "linkSupport": true,
             },
             "references": { "dynamicRegistration": false },
+            // A tree of symbols with their ranges, not only a flat list.
+            "documentSymbol": {
+                "dynamicRegistration": false,
+                "hierarchicalDocumentSymbolSupport": true,
+            },
             "completion": {
                 "dynamicRegistration": false,
                 // The server is told why it is asked (a typed trigger character,
@@ -107,6 +112,7 @@ pub fn client_capabilities() -> Value {
                 "resourceOperations": ["rename"],
             },
             "executeCommand": { "dynamicRegistration": false },
+            "symbol": { "dynamicRegistration": false },
         },
     })
 }

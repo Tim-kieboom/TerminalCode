@@ -18,6 +18,7 @@ pub mod plugin_readme;
 pub mod quit_prompt;
 pub mod root_prompt;
 pub mod search;
+pub mod symbol_picker;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 

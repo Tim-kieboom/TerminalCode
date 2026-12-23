@@ -21,5 +21,6 @@ mod rename_tests;
 mod replies_tests;
 mod snippet_tests;
 mod supervisor_tests;
+mod symbols_tests;
 mod sync_tests;
 mod uri_tests;

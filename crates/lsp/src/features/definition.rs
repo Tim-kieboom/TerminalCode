@@ -102,7 +102,7 @@ fn parse_location(value: &Value) -> Option<Location> {
     })
 }
 
-fn position(value: &Value) -> Option<LspPosition> {
+pub(super) fn position(value: &Value) -> Option<LspPosition> {
     Some(LspPosition {
         line: u32::try_from(value.get("line")?.as_u64()?).ok()?,
         character: u32::try_from(value.get("character")?.as_u64()?).ok()?,

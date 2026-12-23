@@ -16,6 +16,7 @@ use crate::components::popups::plugin_readme::Readme;
 use crate::components::popups::quit_prompt::QuitPrompt;
 use crate::components::popups::root_prompt::RootPrompt;
 use crate::components::popups::search::Search;
+use crate::components::popups::symbol_picker::SymbolPicker;
 use crate::ui::PluginViewId;
 
 impl AppState {
@@ -494,6 +495,36 @@ impl AppState {
         }
         match std::mem::take(&mut self.popup) {
             Popup::Palette(palette) => Some(palette),
+            _ => None,
+        }
+    }
+
+    /// The symbol picker, while it is open.
+    pub(crate) fn symbol_picker(&self) -> Option<&SymbolPicker> {
+        match &self.popup {
+            Popup::Symbols(picker) => Some(picker),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn symbol_picker_mut(&mut self) -> Option<&mut SymbolPicker> {
+        match &mut self.popup {
+            Popup::Symbols(picker) => Some(picker),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn open_symbol_picker(&mut self, picker: SymbolPicker) {
+        self.popup = Popup::Symbols(picker);
+    }
+
+    /// Closes the symbol picker and hands it back; any other popup stays open.
+    pub(crate) fn take_symbol_picker(&mut self) -> Option<SymbolPicker> {
+        if !matches!(self.popup, Popup::Symbols(_)) {
+            return None;
+        }
+        match std::mem::take(&mut self.popup) {
+            Popup::Symbols(picker) => Some(picker),
             _ => None,
         }
     }

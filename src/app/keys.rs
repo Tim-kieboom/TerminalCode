@@ -204,6 +204,7 @@ impl App {
             Popup::RootPassword(_) => return self.handle_root_key(key),
             Popup::Palette(_) => return self.handle_palette_key(key),
             Popup::Finder(_) => return self.handle_finder_key(key),
+            Popup::Symbols(_) => return self.handle_symbol_key(key),
             Popup::Search(_) => return self.handle_search_key(key),
         }
 
@@ -344,6 +345,8 @@ impl App {
             Action::GoToMatchingBracket => self.go_to_matching_bracket(),
             Action::GoToDefinition => self.go_to_definition(),
             Action::FindReferences => self.find_references(),
+            Action::GoToSymbolInFile => self.go_to_symbol_in_file(),
+            Action::GoToSymbolInProject => self.go_to_symbol_in_project(),
             Action::RenameSymbol => self.rename_symbol(),
             Action::CodeActions => self.code_action(),
             Action::OpenCompletion => self.open_completion(),

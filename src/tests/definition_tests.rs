@@ -109,7 +109,7 @@ impl Rig {
         )));
     }
 
-    fn alt(&mut self, c: char) {
+    pub(super) fn alt(&mut self, c: char) {
         self.app.handle_input(InputEvent::Key(KeyEvent::new(
             KeyCode::Char(c),
             KeyModifiers::ALT,

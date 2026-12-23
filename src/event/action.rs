@@ -84,6 +84,10 @@ pub(crate) enum Action {
     /// Lists where the word at the cursor is used (the language server's references); `f4`
     /// and `shift+f4` step through them.
     FindReferences,
+    /// A list of the symbols of the open file, to go to one (the language server's outline).
+    GoToSymbolInFile,
+    /// A search over the symbols of the project, to go to one.
+    GoToSymbolInProject,
     RenameSymbol,
     CodeActions,
     /// Asks the language server for the suggestions at the cursor and shows them, even with
@@ -522,6 +526,8 @@ impl Action {
             Self::GoToMatchingBracket => "Navigate: Go to Matching Bracket",
             Self::GoToDefinition => "Navigate: Go to Definition",
             Self::FindReferences => "Navigate: Find References",
+            Self::GoToSymbolInFile => "Navigate: Go to Symbol in File",
+            Self::GoToSymbolInProject => "Navigate: Go to Symbol in Project",
             Self::RenameSymbol => "Language: Rename Symbol",
             Self::CodeActions => "Language: Code Action",
             Self::OpenCompletion => "Language: Show Completions",
@@ -698,6 +704,8 @@ impl Action {
             Self::GoToMatchingBracket,
             Self::GoToDefinition,
             Self::FindReferences,
+            Self::GoToSymbolInFile,
+            Self::GoToSymbolInProject,
             Self::RenameSymbol,
             Self::CodeActions,
             Self::OpenCompletion,

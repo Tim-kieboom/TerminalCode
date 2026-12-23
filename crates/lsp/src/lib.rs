@@ -38,6 +38,9 @@ pub use rename::{
 };
 pub use server_log::LogSink;
 pub use supervisor::{Effect, Notice, Supervisor};
+pub use symbols::{
+    PendingSymbols, Symbol, kind_label, parse_document_symbols, parse_workspace_symbols,
+};
 pub use sync::{DocSnapshot, DocumentSync, Outgoing, language_id};
 
 mod features;
@@ -52,7 +55,7 @@ mod tests;
 // keep working from inside the client.
 use features::{
     code_action, completion, completion_state, definition, diagnostics, docs, formatting, hover,
-    references, rename, snippet,
+    references, rename, snippet, symbols,
 };
 pub use protocol::uri;
 use protocol::{connection, error, framing, handshake, message, position, replies};

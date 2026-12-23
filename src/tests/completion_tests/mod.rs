@@ -41,6 +41,8 @@ pub(super) fn completing(sent: Sender<Message>, answer: Answer) -> Option<Script
                         || method == "textDocument/hover"
                         || method == "textDocument/definition"
                         || method == "textDocument/references"
+                        || method == "textDocument/documentSymbol"
+                        || method == "workspace/symbol"
                         || method == "textDocument/prepareRename"
                         || method == "textDocument/rename"
                         || method == "textDocument/codeAction"

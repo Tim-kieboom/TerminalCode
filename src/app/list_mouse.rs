@@ -46,6 +46,38 @@ impl App {
         true
     }
 
+    /// The mouse while the symbol picker is open. Whether it was.
+    pub(super) fn handle_symbols_mouse(&mut self, event: MouseEvent) -> bool {
+        let screen = self.state.screen();
+        let Some(picker) = self.state.symbol_picker_mut() else {
+            return false;
+        };
+        let (column, row) = (event.column, event.row);
+        match event.kind {
+            MouseEventKind::Down(MouseButton::Left) if picker.click_text(column, row) => {}
+            MouseEventKind::Down(MouseButton::Left) => match picker.row_at(screen, column, row) {
+                Some(index) => {
+                    picker.select(index);
+                    self.handle_symbol_key(key(KeyCode::Enter));
+                }
+                None if !picker.contains(screen, column, row) => {
+                    self.handle_symbol_key(key(KeyCode::Esc));
+                }
+                None => {}
+            },
+            MouseEventKind::Moved => {
+                if let Some(index) = picker.row_at(screen, column, row) {
+                    picker.select(index);
+                }
+            }
+            MouseEventKind::ScrollUp => picker.select_previous(),
+            MouseEventKind::ScrollDown => picker.select_next(),
+            _ => {}
+        }
+        self.needs_redraw = true;
+        true
+    }
+
     /// The mouse while the project search is open. Whether it was.
     pub(super) fn handle_search_mouse(&mut self, event: MouseEvent) -> bool {
         let screen = self.state.screen();

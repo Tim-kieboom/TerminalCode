@@ -382,6 +382,43 @@ impl Manager {
 }
 
 impl Manager {
+    /// Whether the server `key` runs and lists the symbols of a document.
+    pub fn offers_document_symbols(&self, key: &ServerKey) -> bool {
+        self.sessions
+            .get(key)
+            .is_some_and(|session| crate::symbols::document_offered(&session.server.capabilities))
+    }
+
+    /// Whether the server `key` runs and searches the symbols of the project.
+    pub fn offers_workspace_symbols(&self, key: &ServerKey) -> bool {
+        self.sessions
+            .get(key)
+            .is_some_and(|session| crate::symbols::workspace_offered(&session.server.capabilities))
+    }
+
+    /// Asks the server `key` for the symbols of the document `uri`. `None` when it is not
+    /// running or the request could not be sent.
+    pub fn request_document_symbols(
+        &self,
+        key: &ServerKey,
+        uri: &str,
+    ) -> Option<crate::PendingSymbols> {
+        let session = self.sessions.get(key)?;
+        crate::symbols::request_document(&session.connection, uri).ok()
+    }
+
+    /// Asks the server `key` for the symbols of the project that match `query`.
+    pub fn request_workspace_symbols(
+        &self,
+        key: &ServerKey,
+        query: &str,
+    ) -> Option<crate::PendingSymbols> {
+        let session = self.sessions.get(key)?;
+        crate::symbols::request_workspace(&session.connection, query).ok()
+    }
+}
+
+impl Manager {
     /// Whether the server `key` runs and renames symbols.
     pub fn offers_rename(&self, key: &ServerKey) -> bool {
         self.sessions

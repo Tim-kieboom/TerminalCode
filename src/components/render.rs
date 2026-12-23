@@ -65,6 +65,7 @@ pub fn prepare_and_render(frame: &mut Frame, state: &mut AppState) {
         Popup::Search(search) => search.render(frame, theme),
         Popup::Finder(finder) => finder.render(frame, theme),
         Popup::Palette(palette) => palette.render(frame, theme),
+        Popup::Symbols(picker) => picker.render(frame, theme),
         Popup::QuitPrompt(prompt) => prompt.render(frame, theme),
         Popup::Confirm(confirm) => confirm.render(frame, theme),
         Popup::NewEntry(prompt) => prompt.render(frame, theme),

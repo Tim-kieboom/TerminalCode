@@ -23,6 +23,7 @@ use crate::components::popups::plugin_readme::Readme;
 use crate::components::popups::quit_prompt::QuitPrompt;
 use crate::components::popups::root_prompt::RootPrompt;
 use crate::components::popups::search::Search;
+use crate::components::popups::symbol_picker::SymbolPicker;
 use crate::components::status_view::StatusBar;
 use crate::components::terminal::TerminalPane;
 use crate::components::workspace::Workspace;
@@ -164,6 +165,8 @@ pub(crate) enum Popup {
     Palette(Palette),
     Finder(Finder),
     Search(Search),
+    /// "Go to Symbol in File" and "in Project".
+    Symbols(SymbolPicker),
     /// The view of a plugin the user put in a popup.
     PluginView(PluginViewId),
     /// The plugin manager.

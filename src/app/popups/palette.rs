@@ -179,7 +179,11 @@ impl App {
         if !find_has_the_keys
             && !matches!(
                 self.state.popup(),
-                Popup::Palette(_) | Popup::Finder(_) | Popup::Search(_) | Popup::NewEntry(_)
+                Popup::Palette(_)
+                    | Popup::Finder(_)
+                    | Popup::Symbols(_)
+                    | Popup::Search(_)
+                    | Popup::NewEntry(_)
             )
         {
             return false;

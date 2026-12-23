@@ -64,6 +64,7 @@ mod references;
 mod rename;
 pub(crate) mod run;
 mod run_picker;
+mod symbols;
 mod watches;
 #[cfg(test)]
 pub(crate) mod watches_for_tests {
@@ -299,6 +300,7 @@ impl App {
                 self.hover_forget_stale();
                 self.definition_forget_stale();
                 self.references_forget_stale();
+                self.symbols_tick();
                 self.rename_forget_stale();
                 self.code_actions_forget_stale();
                 self.lightbulb_watch();
@@ -324,6 +326,7 @@ impl App {
             let hover_deadline = self.hover_deadline().map(Instant::from_std);
             let formatting_deadline = self.formatting_deadline().map(Instant::from_std);
             let git_deadline = self.git_deadline().map(Instant::from_std);
+            let symbols_deadline = self.symbols_deadline().map(Instant::from_std);
             let lightbulb_deadline = self.lightbulb_deadline().map(Instant::from_std);
 
             tokio::select! {
@@ -350,6 +353,8 @@ impl App {
                 if hover_deadline.is_some() => self.hover_due(),
                 _ = sleep_until(formatting_deadline.unwrap_or_else(Instant::now)),
                 if formatting_deadline.is_some() => self.formatting_step(),
+                _ = sleep_until(symbols_deadline.unwrap_or_else(Instant::now)),
+                if symbols_deadline.is_some() => self.symbols_due(),
                 _ = sleep_until(lightbulb_deadline.unwrap_or_else(Instant::now)),
                 if lightbulb_deadline.is_some() => self.lightbulb_due(),
                 _ = sleep_until(git_deadline.unwrap_or_else(Instant::now)),

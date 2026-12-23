@@ -7,7 +7,7 @@
 
 use ropey::Rope;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LspPosition {
     pub line: u32,
     /// UTF-16 code units from the start of the line.
