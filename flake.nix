@@ -16,8 +16,8 @@
     in
     {
       packages = forAll (pkgs: rec {
-        terminal_code = pkgs.rustPlatform.buildRustPackage {
-          pname = "terminal_code";
+        trcode = pkgs.rustPlatform.buildRustPackage {
+          pname = "trcode";
           version = (pkgs.lib.importTOML ./Cargo.toml).workspace.package.version;
           src = self;
           cargoLock.lockFile = ./Cargo.lock;
@@ -48,15 +48,18 @@
             mainProgram = "trcode";
           };
         };
-        default = terminal_code;
+        # The name before 1.0, kept for every 1.x: `.#terminal_code` builds the same package.
+        terminal_code = trcode;
+        default = trcode;
       });
 
       apps = forAll (pkgs: rec {
-        terminal_code = {
+        trcode = {
           type = "app";
-          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.terminal_code}/bin/trcode";
+          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.trcode}/bin/trcode";
         };
-        default = terminal_code;
+        terminal_code = trcode;
+        default = trcode;
       });
 
       devShells = forAll (pkgs: {

@@ -74,8 +74,9 @@ nix run github:Tim-kieboom/TerminalCode -- [folder] [file ...]
 nix profile install github:Tim-kieboom/TerminalCode
 ```
 
-On NixOS, add it as an input and put `inputs.terminal_code.packages.${pkgs.stdenv.hostPlatform.system}.default` in
-`environment.systemPackages`. On Linux the package puts `wl-clipboard` and `xclip` on the program's `PATH` for the
+On NixOS, add it as an input and put `inputs.trcode.packages.${pkgs.stdenv.hostPlatform.system}.default` in
+`environment.systemPackages` (the input's name is yours to choose; the package is `trcode`, and
+`terminal_code`, its name before 1.0, builds the same package). On Linux the package puts `wl-clipboard` and `xclip` on the program's `PATH` for the
 clipboard; `rust-analyzer` is not included, install it yourself for the language server. `nix develop` gives a shell
 with the Rust toolchain to work on the code.
 
