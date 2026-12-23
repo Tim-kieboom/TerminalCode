@@ -266,6 +266,16 @@ If the terminal window is closed (or the process is told to end) while a file ha
 
 When you start trcode in a project folder without naming a file, the tabs and panes of the last run there come back: the files in their order, the tab in front, pinned tabs, the split panes, and each cursor and scroll position. A file that is gone is skipped, with one message. A file you name on the command line is opened instead (`trcode src/main.rs`), and the `restore_session` setting (`"always"`, `"ask"` or `"never"`) decides whether this happens at all. The session is kept when you quit and when the terminal is closed.
 
+## Stability
+
+From 1.0, a file or a command that works in one 1.x release works in every later one. The settings in `settings.json`, the
+keymap (its format, the key spellings and the action names), `layout.ron`, `theme.toml` and its slot names, the files in the
+state folder, the command line flags, the config folder (`trcode`) and the plugin API (`1.x`, which only grows) are kept: things
+are added, not renamed or removed. A thing that has to go is deprecated first (it keeps working, says so when it is used, and is in
+the [CHANGELOG](CHANGELOG.md)) and is removed in 2.0 at the earliest. Not promised: the titles in the command palette, the look
+of the boxes, the text of messages, the colors of the built-in themes, and how fast anything is. Files written for 1.0 are in
+the tests, so a change that breaks them fails CI. The details are in [docs/design.md](docs/design.md), "Stability".
+
 ## Known limits
 
 - A single line of plain ASCII (a minified bundle, a one-line JSON dump) is fine up to 10 MB (about 13 ms per key). A
