@@ -81,6 +81,8 @@ impl App {
         } else {
             // Closing keeps the results, so F4 and shift+F4 can step through them.
             let (hits, selected) = search.results();
+            // The newest list is the one F4 steps through.
+            self.lsp.referencing.forget_list();
             self.remembered.results = Some(SavedResults {
                 root: root.clone(),
                 hits: hits.to_vec(),
@@ -113,6 +115,9 @@ impl App {
     /// Goes to the result after (or before, for a negative `step`) the one last
     /// looked at in the last search, without opening the search again.
     pub(in crate::app) fn step_search_result(&mut self, step: isize) {
+        if self.step_reference(step) {
+            return;
+        }
         let Some(saved) = self.remembered.results.as_mut() else {
             self.state
                 .notify("no search results yet (alt+f searches the project)");

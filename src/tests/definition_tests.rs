@@ -81,15 +81,15 @@ impl Rig {
         found
     }
 
-    fn head(&self) -> Position {
+    pub(super) fn head(&self) -> Position {
         self.app.state().editor().selections().primary().head()
     }
 
-    fn name(&self) -> String {
+    pub(super) fn name(&self) -> String {
         self.app.state().editor().display_name()
     }
 
-    fn told(&self) -> String {
+    pub(super) fn told(&self) -> String {
         self.app.state().notifications().texts().join("|")
     }
 
@@ -376,7 +376,7 @@ fn rig_with_two() -> Rig {
 }
 
 impl Rig {
-    fn list_open(&self) -> bool {
+    pub(super) fn list_open(&self) -> bool {
         self.app.state().definition_list().is_some()
     }
 
@@ -546,7 +546,7 @@ impl Rig {
         );
     }
 
-    fn go_to_text(&mut self, needle: &str, extra: usize) {
+    pub(super) fn go_to_text(&mut self, needle: &str, extra: usize) {
         let text = self.app.state().editor().buffer().text();
         let byte = text
             .find(needle)

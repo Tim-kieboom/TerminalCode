@@ -211,6 +211,7 @@ impl App {
             return;
         };
         if let Some(location) = list.selected_location() {
+            self.lsp.referencing.went_to(location);
             self.go_to_location(location, list.key());
         }
     }
@@ -290,7 +291,7 @@ impl App {
 }
 
 /// The text of line `line` (from 0) of the file at `path`, without its indent.
-fn line_text(path: &Path, line: usize) -> String {
+pub(super) fn line_text(path: &Path, line: usize) -> String {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|text| text.lines().nth(line).map(|text| text.trim().to_owned()))

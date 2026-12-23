@@ -361,6 +361,27 @@ impl Manager {
 }
 
 impl Manager {
+    /// Whether the server `key` runs and answers references requests.
+    pub fn offers_references(&self, key: &ServerKey) -> bool {
+        self.sessions
+            .get(key)
+            .is_some_and(|session| crate::references::offered(&session.server.capabilities))
+    }
+
+    /// Asks the server `key` where the thing at `position` of `uri` is used.
+    /// `None` when it is not running or the request could not be sent.
+    pub fn request_references(
+        &self,
+        key: &ServerKey,
+        uri: &str,
+        position: crate::position::LspPosition,
+    ) -> Option<crate::PendingReferences> {
+        let session = self.sessions.get(key)?;
+        crate::references::request(&session.connection, uri, position).ok()
+    }
+}
+
+impl Manager {
     /// Whether the server `key` runs and renames symbols.
     pub fn offers_rename(&self, key: &ServerKey) -> bool {
         self.sessions

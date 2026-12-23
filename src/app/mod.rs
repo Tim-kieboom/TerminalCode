@@ -60,6 +60,7 @@ mod plugin_trust;
 mod plugins;
 mod recent;
 mod recovery;
+mod references;
 mod rename;
 pub(crate) mod run;
 mod run_picker;
@@ -297,6 +298,7 @@ impl App {
                 self.hover_step();
                 self.hover_forget_stale();
                 self.definition_forget_stale();
+                self.references_forget_stale();
                 self.rename_forget_stale();
                 self.code_actions_forget_stale();
                 self.lightbulb_watch();

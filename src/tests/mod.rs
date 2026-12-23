@@ -78,6 +78,7 @@ mod real_python_debug_tests;
 mod real_test_plugin_tests;
 mod recent_tests;
 mod recovery_tests;
+mod references_tests;
 mod rename_symbol_tests;
 mod rename_tests;
 mod reset_tests;

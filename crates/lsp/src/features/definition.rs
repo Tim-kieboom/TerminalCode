@@ -57,13 +57,19 @@ pub fn request(
 /// range) is left out; an answer of any other shape is an error. The same place
 /// twice is one.
 pub fn parse_definition(result: &Value) -> Result<Vec<Location>, LspError> {
+    parse_locations(METHOD, result)
+}
+
+/// [`parse_definition`] for the answer to another method that gives places
+/// (`textDocument/references`), which `method` names if the answer is not one.
+pub(super) fn parse_locations(method: &str, result: &Value) -> Result<Vec<Location>, LspError> {
     let items: Vec<&Value> = match result {
         Value::Null => return Ok(Vec::new()),
         Value::Array(items) => items.iter().collect(),
         Value::Object(_) => vec![result],
         _ => {
             return Err(LspError::Unexpected {
-                method: METHOD.to_owned(),
+                method: method.to_owned(),
                 detail: "it is neither a location, a list nor null".to_owned(),
             });
         }

@@ -58,13 +58,21 @@ pub(crate) struct DefinitionList {
     list: PickList<Entry>,
     /// The server that named the places: the files outside the project stay with it.
     key: ServerKey,
+    /// What the box is called.
+    title: &'static str,
 }
 
 impl DefinitionList {
     pub(crate) fn new(entries: Vec<Entry>, key: ServerKey) -> Self {
+        Self::titled(entries, key, "Definitions")
+    }
+
+    /// The same box with another name (the places a thing is used).
+    pub(crate) fn titled(entries: Vec<Entry>, key: ServerKey, title: &'static str) -> Self {
         Self {
             list: PickList::new(entries),
             key,
+            title,
         }
     }
 
@@ -116,7 +124,7 @@ impl DefinitionList {
             .max()
             .unwrap_or(0);
         self.list
-            .draw(frame, theme, "Definitions", WIDEST, |entry, _, width| {
+            .draw(frame, theme, self.title, WIDEST, |entry, _, width| {
                 row(entry, width, widest_place, theme)
             });
     }

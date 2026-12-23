@@ -8,5 +8,6 @@ pub(super) mod diagnostics;
 pub(super) mod docs;
 pub(super) mod formatting;
 pub(super) mod hover;
+pub(super) mod references;
 pub(super) mod rename;
 pub(super) mod snippet;

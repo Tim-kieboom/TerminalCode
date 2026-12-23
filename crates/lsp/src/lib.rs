@@ -31,6 +31,7 @@ pub use launch::{LaunchSpec, Launcher, ProcessLauncher, Session, StartError};
 pub use manager::{ApplyEditRequest, Manager, ServerNotification};
 pub use message::{Id, Message, RpcError};
 pub use position::{LspPosition, from_lsp, to_lsp};
+pub use references::{PendingReferences, parse_references};
 pub use rename::{
     FileEdits, FileRename, PendingPrepare, PendingRename, Prepared, RenameEdit, WorkspaceEdit,
     parse_prepare, parse_workspace_edit,
@@ -51,7 +52,7 @@ mod tests;
 // keep working from inside the client.
 use features::{
     code_action, completion, completion_state, definition, diagnostics, docs, formatting, hover,
-    rename, snippet,
+    references, rename, snippet,
 };
 pub use protocol::uri;
 use protocol::{connection, error, framing, handshake, message, position, replies};

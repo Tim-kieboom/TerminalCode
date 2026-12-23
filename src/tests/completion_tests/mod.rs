@@ -40,6 +40,7 @@ pub(super) fn completing(sent: Sender<Message>, answer: Answer) -> Option<Script
                     if method == "textDocument/completion"
                         || method == "textDocument/hover"
                         || method == "textDocument/definition"
+                        || method == "textDocument/references"
                         || method == "textDocument/prepareRename"
                         || method == "textDocument/rename"
                         || method == "textDocument/codeAction"

@@ -81,6 +81,9 @@ pub(crate) enum Action {
     GoToMatchingBracket,
     /// Goes to where the word at the cursor is defined.
     GoToDefinition,
+    /// Lists where the word at the cursor is used (the language server's references); `f4`
+    /// and `shift+f4` step through them.
+    FindReferences,
     RenameSymbol,
     CodeActions,
     /// Asks the language server for the suggestions at the cursor and shows them, even with
@@ -518,6 +521,7 @@ impl Action {
             Self::JumpForward => "Navigate: Forward",
             Self::GoToMatchingBracket => "Navigate: Go to Matching Bracket",
             Self::GoToDefinition => "Navigate: Go to Definition",
+            Self::FindReferences => "Navigate: Find References",
             Self::RenameSymbol => "Language: Rename Symbol",
             Self::CodeActions => "Language: Code Action",
             Self::OpenCompletion => "Language: Show Completions",
@@ -693,6 +697,7 @@ impl Action {
             Self::JumpForward,
             Self::GoToMatchingBracket,
             Self::GoToDefinition,
+            Self::FindReferences,
             Self::RenameSymbol,
             Self::CodeActions,
             Self::OpenCompletion,

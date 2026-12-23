@@ -47,6 +47,7 @@ pub fn client_capabilities() -> Value {
                 // The range of the name comes with the place, not only the whole item.
                 "linkSupport": true,
             },
+            "references": { "dynamicRegistration": false },
             "completion": {
                 "dynamicRegistration": false,
                 // The server is told why it is asked (a typed trigger character,

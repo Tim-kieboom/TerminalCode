@@ -343,6 +343,7 @@ impl App {
             Action::JumpForward => self.jump_forward(),
             Action::GoToMatchingBracket => self.go_to_matching_bracket(),
             Action::GoToDefinition => self.go_to_definition(),
+            Action::FindReferences => self.find_references(),
             Action::RenameSymbol => self.rename_symbol(),
             Action::CodeActions => self.code_action(),
             Action::OpenCompletion => self.open_completion(),
