@@ -17,7 +17,7 @@ A lightweight, keyboard-driven IDE for the terminal, built with Rust and [Ratatu
 
 ## Status
 
-**This is version 0.29.0.** The command is `trcode` (it was `terminal_code` before 0.2.1). Release builds for Linux (x86_64, and 64-bit ARM for a Raspberry Pi) and Windows (and macOS, best effort) are on the
+**This is version 0.29.0.** What changed in each release is in the [CHANGELOG](CHANGELOG.md). The command is `trcode` (it was `terminal_code` before 0.2.1). Release builds for Linux (x86_64, and 64-bit ARM for a Raspberry Pi) and Windows (and macOS, best effort) are on the
 [releases page](https://github.com/Tim-kieboom/TerminalCode/releases) with their checksums, or you can build from
 source (see below). What is planned next is tracked in [docs/todo.md](docs/todo.md); the design is in
 [docs/design.md](docs/design.md).
@@ -285,9 +285,12 @@ the tests, so a change that breaks them fails CI. The details are in [docs/desig
 - Undo is linear (no undo tree), and cursors beyond the first only take part in typing, deleting and moving.
 - **Language server commands** (palette): "LSP: Show Server of This File" says which server the file has, "LSP: Restart Server of This File" and "LSP: Restart All Servers" end the servers and start them again (also one that was switched off), and "LSP: Show Server Log of This File" opens what the server said (its error output, log messages, and when it started, ended or was restarted) in a tab that cannot be edited. "Editor: Restart" ends the editor and starts it again in the project folder (the project's `.envrc` is read again; open files are closed, and unsaved ones asked about first).
 - **Suggestions without `std`, or no suggestions from the standard library:** `rust-analyzer` finds the standard library by running `rustc --print sysroot`, so `rustc` has to be on the `PATH` the editor was started with (an editor started from a launcher, not from a shell with your toolchain, may not have it; on NixOS the system `cargo` comes without `rustc`). The editor shows what the server says about it ("rust: Workspace ... has sysroot errors") when it is a warning or an error. Put `rustc` on the `PATH`, or give the server its sysroot in `settings.jsonc`: `"language_servers": { "rust": { "initialization_options": { "cargo": { "sysroot": "/path/to/the/toolchain" } } } }`.
-- A language server client is built in (Rust through `rust-analyzer`, set up in `settings.json` under `language_servers`); it shows diagnostics, suggestions as you type (with brackets and documentation) and what the server says about the word under the pointer or the cursor (hover), with no go to definition yet. No debugger or plugins yet; those are planned after 0.3.0 (see the backlog in
+- Language servers are set up in `settings.json` under `language_servers` (Rust through `rust-analyzer` works out of the box);
+  they give diagnostics, suggestions, hover, go to definition, code actions, rename and format on save. A server that only
+  checks open files (such as `pylsp`) shows problems for open files only, and says so in the Errors view.
+- Run configurations and the debugger are built in, but a debug adapter (other than Rust's) and a language beyond the built-in ones come from a plugin: install it in the plugin manager.
+- There is no vim layer yet; the editor works like an IDE. It is not planned for 1.0 (see the backlog in
   [docs/todo.md](docs/todo.md)).
-- The vim layer is planned for after 0.3.0 too; the editor works like an IDE until then.
 - On macOS the terminal pane's timing tests are flaky in CI, and the manual test pass on Windows Terminal is still
   to be done.
 
