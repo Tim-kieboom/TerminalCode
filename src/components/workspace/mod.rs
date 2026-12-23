@@ -82,6 +82,9 @@ pub(crate) enum CloseResult {
 struct Document {
     buffer: Buffer,
     indent: IndentStyle,
+    /// What the `.editorconfig` files say about the file, read when it was opened and when the
+    /// settings are read again.
+    rules: crate::editorconfig::Properties,
     /// The change on disk the user was already told about, so repeated file
     /// events do not repeat the warning.
     warned: Option<DiskChange>,

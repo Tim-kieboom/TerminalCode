@@ -243,7 +243,8 @@ impl Workspace {
         let mut buffer = buffer;
         let read_only = buffer.sync_read_only();
         let id = DocumentId::new(self.take_id());
-        let indent = self.indent_prefs.style_for(&buffer);
+        let rules = rules_of(&buffer);
+        let indent = self.indent_prefs.style_with(&buffer, &rules);
         self.docs_version += 1;
         self.documents.insert(
             id,
@@ -251,6 +252,7 @@ impl Workspace {
                 read_only,
                 buffer,
                 indent,
+                rules,
                 last_editor: None,
                 warned: None,
                 saves: 0,
@@ -268,11 +270,17 @@ impl Workspace {
     pub(crate) fn set_indent_prefs(&mut self, prefs: IndentPrefs) {
         self.indent_prefs = prefs;
         self.empty.1.set_tab_width(prefs.size);
-        for tab in self.panes.iter_mut().flat_map(|pane| pane.tabs.iter_mut()) {
-            tab.view.set_tab_width(prefs.size);
-        }
+        // The files of a project may have changed since: they are read again with the settings.
         for doc in self.documents.values_mut() {
-            doc.indent = prefs.style_for(&doc.buffer);
+            doc.rules = rules_of(&doc.buffer);
+            doc.indent = prefs.style_with(&doc.buffer, &doc.rules);
+        }
+        for tab in self.panes.iter_mut().flat_map(|pane| pane.tabs.iter_mut()) {
+            let width = match self.documents.get(&tab.document) {
+                Some(doc) => prefs.tab_width_with(&doc.rules),
+                None => prefs.size,
+            };
+            tab.view.set_tab_width(width);
         }
     }
 
@@ -301,4 +309,12 @@ impl Workspace {
             .get_mut(&id)
             .expect("every tab refers to an open document")
     }
+}
+
+/// What the `.editorconfig` files say about the file of `buffer`; nothing for a text with no file.
+fn rules_of(buffer: &Buffer) -> crate::editorconfig::Properties {
+    buffer
+        .path()
+        .map(crate::editorconfig::Properties::for_file)
+        .unwrap_or_default()
 }

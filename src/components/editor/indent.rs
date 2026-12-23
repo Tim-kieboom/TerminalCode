@@ -5,6 +5,8 @@ use std::ops::Range;
 
 use crate::buffer::{Buffer, BufferError, Edit, Position, Selection, Selections};
 
+use crate::editorconfig::{Properties, Style};
+
 use super::smart_indent::{Dialect, is_closer};
 use super::{EditKind, Editor, Motion, TabWidth};
 
@@ -440,6 +442,38 @@ impl Default for IndentPrefs {
 }
 
 impl IndentPrefs {
+    /// [`IndentPrefs::style_for`], with what the `.editorconfig` files say about the file: when
+    /// they say anything about indentation, they decide instead of the file's own style (a project
+    /// that names its style means it), and the settings fill in what they leave out.
+    pub(crate) fn style_with(&self, buffer: &Buffer, rules: &Properties) -> IndentStyle {
+        if !rules.says_indentation() {
+            return self.style_for(buffer);
+        }
+        let kind = match rules.indent_style {
+            Some(Style::Tab) => IndentKind::Tabs,
+            Some(Style::Space) => IndentKind::Spaces,
+            None => self.kind,
+        };
+        let columns = rules
+            .level_columns()
+            .or_else(|| rules.tab_columns())
+            .and_then(TabWidth::new)
+            .unwrap_or(self.size);
+        match kind {
+            IndentKind::Spaces => IndentStyle::Spaces(columns.get()),
+            IndentKind::Tabs => IndentStyle::Tabs,
+        }
+    }
+
+    /// How many columns a tab character draws in a file the `.editorconfig` files speak of:
+    /// `tab_width`, or `indent_size`, else the setting.
+    pub(crate) fn tab_width_with(&self, rules: &Properties) -> TabWidth {
+        rules
+            .tab_columns()
+            .and_then(TabWidth::new)
+            .unwrap_or(self.size)
+    }
+
     /// The indentation for a file: its own style if detection is on and it has
     /// one, otherwise the one the settings name.
     pub(crate) fn style_for(&self, buffer: &Buffer) -> IndentStyle {

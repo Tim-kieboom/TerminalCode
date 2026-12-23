@@ -29,6 +29,7 @@ mod cli;
 mod components;
 mod config;
 mod direnv;
+mod editorconfig;
 pub mod error;
 mod event;
 mod git;

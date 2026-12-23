@@ -225,7 +225,11 @@ impl Workspace {
     }
 
     pub(super) fn new_tab(&mut self, document: DocumentId, mut view: ViewState) -> Tab {
-        view.set_tab_width(self.indent_prefs.size);
+        let width = match self.documents.get(&document) {
+            Some(doc) => self.indent_prefs.tab_width_with(&doc.rules),
+            None => self.indent_prefs.size,
+        };
+        view.set_tab_width(width);
         view.set_wrap(self.wrap);
         Tab {
             id: ViewId::new(self.take_id()),

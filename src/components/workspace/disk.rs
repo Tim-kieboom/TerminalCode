@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use super::{DocumentId, Workspace, canonical};
+use super::{DocumentId, SaveHygiene, Workspace, canonical};
 use crate::buffer::{Buffer, DiskChange, FileError, Selection, Selections};
 
 /// What was done about a document whose file changed.
@@ -192,13 +192,23 @@ impl Workspace {
     /// Makes the tidying the settings ask for in document `id`, as one undo step, so the buffer
     /// is what is written. A document no tab shows is written as it is.
     fn tidy_before_save(&mut self, id: DocumentId) {
-        let hygiene = self.hygiene;
-        if !hygiene.is_on() {
-            return;
-        }
         let Some(doc) = self.documents.get(&id) else {
             return;
         };
+        // What the project's `.editorconfig` says about the file wins over the settings.
+        let hygiene = SaveHygiene {
+            trim_trailing_whitespace: doc
+                .rules
+                .trim_trailing_whitespace
+                .unwrap_or(self.hygiene.trim_trailing_whitespace),
+            insert_final_newline: doc
+                .rules
+                .insert_final_newline
+                .unwrap_or(self.hygiene.insert_final_newline),
+        };
+        if !hygiene.is_on() {
+            return;
+        }
         let text = doc.buffer.snapshot().to_string();
         let line_ending = doc.buffer.line_ending().as_str();
         let plan = hygiene.plan(&text, line_ending);
