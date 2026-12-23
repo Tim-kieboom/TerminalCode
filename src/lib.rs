@@ -62,7 +62,12 @@ where
         state.notify(note);
     }
 
-    let config_dir = config::user_config_dir();
+    let (config_dir, migration) = config::prepare_user_config_dir();
+    match migration {
+        Some(config::MigrationNote::Copied(note)) => state.notify(note),
+        Some(config::MigrationNote::Problem(problem)) => state.notify_error(problem),
+        None => {}
+    }
     let user = startup::load_user_config(&mut state, config_dir.as_deref(), capabilities.keyboard);
 
     // A file named on the command line wins over the tabs of the last run.
@@ -127,7 +132,8 @@ pub use cli::{Invocation, help_text, version_text};
 /// there, and what to tell the user when it was not the newest or there is none (then
 /// the current folder is the project).
 pub fn recent_project() -> (Option<PathBuf>, Option<String>) {
-    let dir = config::user_config_dir();
+    // Read before the files of the old folder are copied: from the one that has the file.
+    let dir = config::dir_holding(persist::recent::RECENT_FILE);
     let (recent, _) = persist::recent::load(dir.as_deref());
     match recent.newest_folder() {
         (Some(folder), 0) => (Some(folder), None),
