@@ -178,11 +178,41 @@ impl Workspace {
             });
         }
         self.confirm_overwrite = None;
+        self.tidy_before_save(id);
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return Ok(SaveOutcome::Saved);
+        };
         doc.buffer.save()?;
         doc.saves += 1;
         doc.warned = None;
         self.note_saved_in_excerpts(id);
         Ok(SaveOutcome::Saved)
+    }
+
+    /// Makes the tidying the settings ask for in document `id`, as one undo step, so the buffer
+    /// is what is written. A document no tab shows is written as it is.
+    fn tidy_before_save(&mut self, id: DocumentId) {
+        let hygiene = self.hygiene;
+        if !hygiene.is_on() {
+            return;
+        }
+        let Some(doc) = self.documents.get(&id) else {
+            return;
+        };
+        let text = doc.buffer.snapshot().to_string();
+        let line_ending = doc.buffer.line_ending().as_str();
+        let plan = hygiene.plan(&text, line_ending);
+        if plan.is_empty() {
+            return;
+        }
+        let replacements: Vec<(std::ops::Range<usize>, &str)> = plan
+            .iter()
+            .map(|(range, written)| (range.clone(), written.as_str()))
+            .collect();
+        // A tidying that cannot be made leaves the text as it is: the save goes on.
+        let _ = self.edit_document(id, |editor| {
+            editor.replace_ranges_keeping_selections(&replacements)
+        });
     }
 
     /// [`Workspace::save_document`] for the focused pane's active tab.

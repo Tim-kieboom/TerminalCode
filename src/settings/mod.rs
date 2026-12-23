@@ -75,6 +75,10 @@ pub(crate) struct Settings {
     pub(crate) auto_close_pairs: bool,
     /// Whether long lines are cut into rows at the width of the editor.
     pub(crate) wrap: bool,
+    /// Whether a save takes the spaces and tabs off the end of every line.
+    pub(crate) trim_trailing_whitespace: bool,
+    /// Whether a save ends a file that is not empty with a line ending.
+    pub(crate) insert_final_newline: bool,
     /// Whether the tabs and panes of the last run in a project folder come back.
     pub(crate) restore_session: RestoreSession,
     /// Extra plugin indexes, by URL (an `index.json` like the official one). Their
@@ -103,6 +107,8 @@ impl Default for Settings {
             hide_ignored: false,
             auto_close_pairs: true,
             wrap: false,
+            trim_trailing_whitespace: false,
+            insert_final_newline: false,
             restore_session: RestoreSession::default(),
             detect_indent: true,
             plugin_sources: Vec::new(),
@@ -167,6 +173,14 @@ impl Settings {
         }
     }
 
+    /// What a save tidies, as the workspace uses it.
+    pub(crate) fn save_hygiene(&self) -> crate::components::workspace::SaveHygiene {
+        crate::components::workspace::SaveHygiene {
+            trim_trailing_whitespace: self.trim_trailing_whitespace,
+            insert_final_newline: self.insert_final_newline,
+        }
+    }
+
     /// Reads settings from the text of a settings file. Settings left out keep
     /// their defaults, and a file with nothing in it is all defaults.
     pub(crate) fn parse(source: &str) -> Result<Parsed, SettingsError> {
@@ -225,6 +239,10 @@ impl Settings {
             auto_close_pairs: take(&mut map, "auto_close_pairs")?
                 .unwrap_or(defaults.auto_close_pairs),
             wrap: take(&mut map, "wrap")?.unwrap_or(defaults.wrap),
+            trim_trailing_whitespace: take(&mut map, "trim_trailing_whitespace")?
+                .unwrap_or(defaults.trim_trailing_whitespace),
+            insert_final_newline: take(&mut map, "insert_final_newline")?
+                .unwrap_or(defaults.insert_final_newline),
             restore_session: take(&mut map, "restore_session")?.unwrap_or(defaults.restore_session),
             plugin_sources: plugin_sources(take::<Vec<String>>(&mut map, "plugin_sources")?),
             plugin_file_types: plugin_file_types(take(&mut map, "plugin_file_types")?),

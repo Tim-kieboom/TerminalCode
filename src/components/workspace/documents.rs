@@ -1,6 +1,6 @@
 //! Opening, finding and closing documents, and what is known about them.
 
-use super::{Document, EditEvent, Workspace};
+use super::{Document, EditEvent, SaveHygiene, Workspace};
 use crate::buffer::{Buffer, FileError};
 use crate::components::editor::{AutoClose, IndentPrefs, ViewState, display_name};
 use crate::components::popups::quit_prompt::Item;
@@ -274,6 +274,11 @@ impl Workspace {
         for doc in self.documents.values_mut() {
             doc.indent = prefs.style_for(&doc.buffer);
         }
+    }
+
+    /// Applies the settings of what a save tidies, from the next save on.
+    pub(crate) fn set_save_hygiene(&mut self, hygiene: SaveHygiene) {
+        self.hygiene = hygiene;
     }
 
     /// Applies the setting that wraps long lines, in every pane and in the tabs opened from now on.

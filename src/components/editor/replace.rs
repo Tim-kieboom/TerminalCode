@@ -5,6 +5,7 @@ use std::ops::Range;
 use crate::buffer::{Buffer, BufferError, Edit, Position, Selection, Selections};
 
 use super::Editor;
+use crate::components::workspace::moved_by;
 
 /// One stretch of text to replace.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,7 +30,7 @@ impl Editor {
             let end = self.buffer.position_to_byte(replacement.end)?;
             edits.push(Edit::new(start..end, replacement.text.as_str()));
         }
-        self.commit_replacements(edits, |_| Ok(Selection::cursor(cursor)))
+        self.commit_replacements(edits, |_| Ok(Selections::single(Selection::cursor(cursor))))
     }
 
     /// Replaces each byte range of `replacements` (in text order, not
@@ -47,17 +48,48 @@ impl Editor {
             .map(|(range, text)| Edit::new(range.clone(), *text))
             .collect();
         self.commit_replacements(edits, |buffer| {
-            Ok(Selection::new(
+            Ok(Selections::single(Selection::new(
                 buffer.byte_to_position(anchor)?,
                 buffer.byte_to_position(cursor)?,
-            ))
+            )))
+        })
+    }
+
+    /// Replaces each byte range of `replacements` (in text order, not overlapping, text as it
+    /// is now) as one undo step and keeps every cursor and selection where it was in the text:
+    /// moved with the edits before it, and at the start of what was written over it.
+    pub(crate) fn replace_ranges_keeping_selections(
+        &mut self,
+        replacements: &[(Range<usize>, &str)],
+    ) -> Result<(), BufferError> {
+        let mut spots = Vec::with_capacity(self.view.selections.len());
+        for selection in self.view.selections.iter() {
+            spots.push((
+                self.buffer.position_to_byte(selection.anchor())?,
+                self.buffer.position_to_byte(selection.head())?,
+            ));
+        }
+        let primary = self.view.selections.primary_index();
+        let edits = replacements
+            .iter()
+            .map(|(range, text)| Edit::new(range.clone(), *text))
+            .collect();
+        self.commit_replacements(edits, |buffer| {
+            let mut kept = Vec::with_capacity(spots.len());
+            for (anchor, head) in &spots {
+                kept.push(Selection::new(
+                    buffer.byte_to_position(moved_by(*anchor, replacements))?,
+                    buffer.byte_to_position(moved_by(*head, replacements))?,
+                ));
+            }
+            Ok(Selections::from_items(kept, primary))
         })
     }
 
     fn commit_replacements(
         &mut self,
         edits: Vec<Edit>,
-        selection: impl FnOnce(&Buffer) -> Result<Selection, BufferError>,
+        selection: impl FnOnce(&Buffer) -> Result<Selections, BufferError>,
     ) -> Result<(), BufferError> {
         if edits.is_empty() {
             return Ok(());
@@ -69,7 +101,7 @@ impl Editor {
         for edit in edits.iter().rev() {
             transaction.apply(edit)?;
         }
-        let after = Selections::single(selection(transaction.buffer())?);
+        let after = selection(transaction.buffer())?;
         transaction.commit(after.clone());
         self.view.selections = after;
         Ok(())

@@ -69,6 +69,14 @@
     // is not wrapped.
     "wrap": false,
 
+    // true: saving takes the spaces and tabs off the end of every line. It is one undo
+    // step, made after the language server's formatting, so a formatter has the last word.
+    "trim_trailing_whitespace": false,
+
+    // true: saving ends a file that is not empty with a line ending (the one the file
+    // uses: \n or \r\n). Made together with the setting above, as one undo step.
+    "insert_final_newline": false,
+
     // What happens to the open files and the panes when you start trcode in a
     // project folder without naming a file: "always" brings the tabs of the last
     // run back (each with its cursor and scroll, pinned tabs, the split panes),

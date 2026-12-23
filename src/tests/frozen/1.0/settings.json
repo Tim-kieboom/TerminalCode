@@ -14,6 +14,8 @@
     "hide_ignored": true,
     "auto_close_pairs": false,
     "wrap": true,
+    "trim_trailing_whitespace": true,
+    "insert_final_newline": true,
     "restore_session": "ask",
     "plugin_sources": ["https://example.com/index.json"],
     /* extensions are lower case and without a dot, each once */

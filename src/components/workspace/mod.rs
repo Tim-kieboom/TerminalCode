@@ -45,6 +45,8 @@ mod editing;
 mod excerpt;
 mod git_lines;
 mod highlights;
+mod hygiene;
+pub(crate) use hygiene::{SaveHygiene, moved_by};
 mod mouse;
 mod panes;
 mod recovery;
@@ -168,6 +170,8 @@ pub(crate) struct Workspace {
     indent_prefs: IndentPrefs,
     auto_close: AutoClose,
     wrap: bool,
+    /// What a save tidies in a file.
+    hygiene: hygiene::SaveHygiene,
     /// The edits made since they were last taken, for whatever keeps places in
     /// the text (the jump list): the document, and the bytes `start..old_end` that became `start..new_end`.
     edit_events: Vec<(DocumentId, EditEvent)>,
@@ -209,6 +213,7 @@ impl Workspace {
             empty: (Buffer::default(), ViewState::default()),
             indent_prefs: IndentPrefs::default(),
             auto_close: AutoClose::default(),
+            hygiene: hygiene::SaveHygiene::default(),
             wrap: false,
             edit_events: Vec::new(),
         };

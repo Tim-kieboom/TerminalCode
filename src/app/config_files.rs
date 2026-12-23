@@ -259,6 +259,15 @@ impl App {
             let auto_close = AutoClose::from_setting(self.settings.auto_close_pairs);
             self.state.workspace_mut().set_auto_close(auto_close);
         }
+        if (
+            self.settings.trim_trailing_whitespace,
+            self.settings.insert_final_newline,
+        ) != (before.trim_trailing_whitespace, before.insert_final_newline)
+        {
+            self.state
+                .workspace_mut()
+                .set_save_hygiene(self.settings.save_hygiene());
+        }
         if self.settings.indent_prefs() != before.indent_prefs() {
             let prefs = self.settings.indent_prefs();
             self.state.workspace_mut().set_indent_prefs(prefs);

@@ -52,6 +52,8 @@ fn the_1_0_settings_file_loads_to_the_values_it_sets() {
     assert!(settings.hide_ignored);
     assert!(!settings.auto_close_pairs);
     assert!(settings.wrap);
+    assert!(settings.trim_trailing_whitespace);
+    assert!(settings.insert_final_newline);
     assert_eq!(settings.restore_session, RestoreSession::Ask);
     assert_eq!(
         settings.plugin_sources,
