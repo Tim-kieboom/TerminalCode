@@ -129,7 +129,7 @@ impl<'a> EditorRef<'a> {
         if self.view.is_wrapping() {
             let offset = usize::from(row - area.y);
             let slots = wrap::Layout::new(self.buffer, self.view).slots(offset + 1);
-            let slot = slots.get(offset)?;
+            let slot = slots.get(offset).filter(|slot| !slot.filler)?;
             let content = self.buffer.line_content(slot.line).ok()?;
             let tab_width = self.view.tab_width();
             let display = usize::from(column - area.x);
@@ -259,17 +259,18 @@ impl Editor {
         self.view.last_edit = None;
         let primary = *self.view.selections.primary();
         let mut moved = Vec::with_capacity(self.view.selections.len());
+        let mut at_row_end = Vec::new();
         for selection in self.view.selections.iter() {
             moved.push(self.moved(selection, motion)?);
+            at_row_end.extend(self.affinity_after(selection, motion)?);
         }
         let target = self.moved(&primary, motion)?;
-        let affinity = self.affinity_after(&primary, motion)?;
         match self.view.is_wrapping() {
             true => self.follow_page_rows(motion),
             false => self.follow_page_motion(motion, primary.head().line, target.head().line),
         }
         self.view.selections = Selections::from_items(moved, self.view.selections.primary_index());
-        self.view.set_affinity(affinity);
+        self.view.set_affinity(at_row_end);
         Ok(())
     }
 
@@ -279,7 +280,7 @@ impl Editor {
         selection: &Selection,
         motion: Motion,
     ) -> Result<Option<Position>, BufferError> {
-        if !self.view.is_wrapping() || self.has_many_cursors() {
+        if !self.view.is_wrapping() {
             return Ok(None);
         }
         let target = self.target(selection, motion)?;
@@ -306,8 +307,10 @@ impl Editor {
         self.view.last_edit = None;
         let primary = *self.view.selections.primary();
         let mut extended = Vec::with_capacity(self.view.selections.len());
+        let mut at_row_end = Vec::new();
         for selection in self.view.selections.iter() {
             let target = self.target(selection, motion)?;
+            at_row_end.extend(target.affinity.then_some(target.position));
             extended.push(
                 Selection::new(selection.anchor(), target.position)
                     .with_desired_column(target.desired_column),
@@ -320,8 +323,7 @@ impl Editor {
         }
         self.view.selections =
             Selections::from_items(extended, self.view.selections.primary_index());
-        self.view
-            .set_affinity(target.affinity.then_some(target.position));
+        self.view.set_affinity(at_row_end);
         Ok(())
     }
 
@@ -482,7 +484,6 @@ impl Editor {
 
     fn target(&self, selection: &Selection, motion: Motion) -> Result<motion::Target, BufferError> {
         if self.view.is_wrapping()
-            && !self.has_many_cursors()
             && let Some(target) = self.wrapped_target(selection, motion)?
         {
             return Ok(target);

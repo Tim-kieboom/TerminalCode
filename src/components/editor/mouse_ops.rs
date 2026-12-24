@@ -115,7 +115,10 @@ impl Editor {
         if self.view.is_wrapping() {
             let offset = usize::from(row - text.y);
             let slots = Layout::new(&self.buffer, &self.view).slots(offset + 1);
-            return slots.get(offset).map(|slot| slot.line);
+            return slots
+                .get(offset)
+                .filter(|slot| !slot.filler)
+                .map(|slot| slot.line);
         }
         match self
             .view

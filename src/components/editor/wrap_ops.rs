@@ -1,6 +1,6 @@
 //! What the editor does differently while lines are wrapped: up and down move by row,
 //! `home` and `end` go to the ends of the row first, and the wheel and the page keys scroll
-//! by rows. Only for one cursor; with several cursors the motions go by line as before.
+//! by rows. Every cursor moves this way.
 
 use crate::buffer::{BufferError, Position, Selection};
 

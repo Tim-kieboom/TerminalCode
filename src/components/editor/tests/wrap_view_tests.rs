@@ -289,7 +289,7 @@ fn typing_in_a_wrapped_line_keeps_the_cursor_visible_and_rewraps() {
 }
 
 #[test]
-fn several_cursors_with_wrap_on_type_move_by_line_and_draw() {
+fn several_cursors_with_wrap_on_type_and_draw() {
     let text = format!("{LINE}\n{LINE}\n{LINE}");
     let mut state = state(&text, true);
     draw_at(&mut state, WIDTH, 20);
@@ -306,14 +306,36 @@ fn several_cursors_with_wrap_on_type_move_by_line_and_draw() {
             .count(),
         3
     );
-    // The end of the line, not of the row, with several cursors; moving down by line works.
-    motion(&mut state, Motion::LineEnd);
-    assert_eq!(state.editor().selections().len(), 3);
-    state.edit(|editor| editor.type_text("Y")).unwrap();
-    let (screen, _) = draw_at(&mut state, WIDTH, 20);
-    assert_eq!(screen.iter().filter(|row| row.contains("ffffY")).count(), 3);
-    motion(&mut state, Motion::Down);
+}
+
+#[test]
+fn several_cursors_move_by_row_like_one() {
+    let text = format!("{LINE}\n{LINE}");
+    let mut state = state(&text, true);
     draw_at(&mut state, WIDTH, 20);
+    state.edit(|editor| editor.add_cursor(Position::new(1, 0)));
+    let heads = |state: &AppState| -> Vec<Position> {
+        state
+            .editor()
+            .selections()
+            .iter()
+            .map(|selection| selection.head())
+            .collect()
+    };
+    let at = |first, second| vec![Position::new(0, first), Position::new(1, second)];
+
+    motion(&mut state, Motion::Down);
+    assert_eq!(heads(&state), at(15, 15));
+    motion(&mut state, Motion::Up);
+    assert_eq!(heads(&state), at(0, 0));
+    // `end` stays on the row, for every cursor: down from there is the next row of its line.
+    motion(&mut state, Motion::LineEnd);
+    assert_eq!(heads(&state), at(15, 15));
+    motion(&mut state, Motion::Down);
+    assert_eq!(heads(&state), at(29, 29));
+    motion(&mut state, Motion::Up);
+    motion(&mut state, Motion::LineEnd);
+    assert_eq!(heads(&state), at(29, 29));
 }
 
 #[test]
@@ -326,4 +348,24 @@ fn several_cursors_each_on_their_own_row_of_one_wrapped_line_draw_and_edit() {
     let (screen, _) = draw_at(&mut state, WIDTH, 20);
     assert!(screen.iter().any(|row| row.contains("Zaaaa")));
     assert!(screen.iter().any(|row| row.contains("dddd Zeeee")));
+}
+
+#[test]
+fn the_message_of_a_diagnostic_is_after_the_last_row_of_its_line() {
+    let mut state = state(LINE, true);
+    let diagnostic = crate::lsp::Diagnostic {
+        range: 0..4,
+        severity: crate::lsp::Severity::Error,
+        message: "no".into(),
+        source: None,
+        code: None,
+    };
+    let document = state.workspace().active_document_id().unwrap();
+    state.diagnostics_mut().set(document, vec![diagnostic]);
+
+    let (screen, _) = draw_at(&mut state, 30, HEIGHT);
+
+    let last = row_with(&screen, "ffff");
+    assert!(!last.contains("aaaa"), "the line is wrapped: {screen:?}");
+    assert!(last.contains("no"), "{screen:?}");
 }

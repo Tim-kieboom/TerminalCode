@@ -307,3 +307,45 @@ fn the_old_side_follows_the_view_settings() {
         assert!(!old.0.contains('1'), "{rows:?}");
     }
 }
+
+/// An old text whose second line takes three rows of a side, and a new one where it is short.
+const LONG_OLD: &str = "one\nalpha bravo charlie delta echo foxtrot golf hotel india\nthree\n";
+const SHORT_NEW: &str = "one\nshort\nthree\n";
+
+fn row_of(rows: &[(String, String)], left: bool, needle: &str) -> usize {
+    rows.iter()
+        .position(|(old, new)| if left { old } else { new }.contains(needle))
+        .unwrap_or_else(|| panic!("no {needle}: {rows:#?}"))
+}
+
+#[test]
+fn with_wrap_the_shorter_side_is_padded_so_the_rows_stay_in_step() {
+    for (old, new, long_is_left) in [(LONG_OLD, SHORT_NEW, true), (SHORT_NEW, LONG_OLD, false)] {
+        let mut workspace = diff_of(old, new);
+        workspace.set_wrap(true);
+
+        let rows = halves(&mut workspace);
+
+        let first = row_of(&rows, long_is_left, "alpha");
+        let last = row_of(&rows, long_is_left, "india");
+        assert!(last > first, "the long line is wrapped: {rows:#?}");
+        assert_eq!(row_of(&rows, !long_is_left, "short"), first);
+        assert_eq!(row_of(&rows, true, "three"), last + 1);
+        assert_eq!(row_of(&rows, false, "three"), last + 1);
+    }
+}
+
+#[test]
+fn with_wrap_the_view_scrolls_until_the_cursor_shows_past_the_filler() {
+    let long = "alpha bravo charlie delta echo foxtrot golf hotel india\n";
+    let old = format!("{}end\n", long.repeat(8));
+    let new = format!("{}end\n", "short\n".repeat(8));
+    let mut workspace = diff_of(&old, &new);
+    workspace.set_wrap(true);
+    halves(&mut workspace);
+
+    workspace.with_editor(|editor| editor.go_to(Position::new(8, 0)));
+    let rows = halves(&mut workspace);
+
+    assert_eq!(row_of(&rows, false, "end"), row_of(&rows, true, "end"));
+}

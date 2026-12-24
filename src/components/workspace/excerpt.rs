@@ -1285,7 +1285,9 @@ impl Workspace {
                         .clamp(lines.start, lines.end.saturating_sub(1)),
                 };
                 view.show_from(top);
-                view.set_aligned(Arc::clone(&alignment), DiffSide::New);
+                let base = bases.get(&item.path);
+                let other = base.map_or_else(Default::default, |base| base.buffer.snapshot());
+                view.set_aligned(Arc::clone(&alignment), DiffSide::New, other);
                 let expected = view.aligned_start();
                 editor_render::prepare(buffer, view, right, &bare);
                 let start = match view.aligned_start() {
@@ -1299,11 +1301,17 @@ impl Workspace {
                     }
                     _ => rows.start + skip,
                 };
-                view.set_aligned_start(start);
+                view.set_aligned_start(start, 0);
                 *old_lines = split::old_lines_in(&alignment, &(start..rows.end.max(start + 1)));
-                if let Some(base) = bases.get(&item.path) {
-                    old_view.set_aligned(alignment, DiffSide::Old);
-                    editor_render::prepare_following(&base.buffer, old_view, left, &bare, start);
+                if let Some(base) = base {
+                    old_view.set_aligned(alignment, DiffSide::Old, buffer.snapshot());
+                    editor_render::prepare_following(
+                        &base.buffer,
+                        old_view,
+                        left,
+                        &bare,
+                        (start, 0),
+                    );
                 }
                 continue;
             }

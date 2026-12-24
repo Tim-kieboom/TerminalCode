@@ -59,7 +59,7 @@ pub(crate) fn prepare(buffer: &Buffer, view: &mut ViewState, area: Rect, frame: 
         keep_cursor_visible(buffer, view, &geometry);
     }
     view.normalize_top(buffer);
-    view.sync_aligned_start();
+    view.sync_aligned_start(buffer);
 }
 
 /// Like [`prepare`] for the side of a diff that follows the other one: it only notes where
@@ -69,12 +69,23 @@ pub(crate) fn prepare_following(
     view: &mut ViewState,
     area: Rect,
     frame: &PaneFrame,
-    start: usize,
+    (start, sub): (usize, usize),
 ) {
     let geometry = Geometry::new(frame.inner(area), buffer.len_lines(), view);
     view.set_viewport(geometry.text);
     view.set_gutter(geometry.gutter);
-    view.set_aligned_start(start);
+    view.set_aligned_start(start, sub);
+}
+
+/// How many cells the text of an editor in `area` gets.
+pub(crate) fn text_width(
+    buffer: &Buffer,
+    view: &ViewState,
+    area: Rect,
+    frame: &PaneFrame,
+) -> usize {
+    let geometry = Geometry::new(frame.inner(area), buffer.len_lines(), view);
+    usize::from(geometry.text.width)
 }
 
 /// What one editor shows besides its frame.
@@ -159,7 +170,13 @@ pub(crate) fn draw(
         if std::ptr::eq(selection, view.selections().primary()) {
             continue;
         }
-        if let Some(cell) = cell_of(buffer, view, &geometry, selection.head(), false) {
+        if let Some(cell) = cell_of(
+            buffer,
+            view,
+            &geometry,
+            selection.head(),
+            view.affinity_at(selection.head()),
+        ) {
             extra_cursor_cell(frame, theme, cell);
         }
     }
@@ -262,6 +279,12 @@ fn draw_lines(
     if view.is_wrapping() {
         let layout = Layout::new(buffer, view);
         for slot in layout.slots(usize::from(geometry.text.height)) {
+            if slot.filler {
+                let filler = theme.style("diff.filler");
+                numbers.push(Line::from(" ").style(filler));
+                texts.push(Line::default().style(filler));
+                continue;
+            }
             let (number, text) = match slot.rows.is_wrapped() {
                 true => (
                     drawer.gutter_row(&slot),
@@ -272,8 +295,14 @@ fn draw_lines(
                     drawer.text(slot.line).unwrap_or_default(),
                 ),
             };
-            numbers.push(number);
-            texts.push(text);
+            if slot.changed {
+                let style = theme.style(changed_slot);
+                numbers.push(number.style(style));
+                texts.push(text.style(style));
+            } else {
+                numbers.push(number);
+                texts.push(text);
+            }
         }
         frame.render_widget(Paragraph::new(numbers), geometry.gutter);
         frame.render_widget(Paragraph::new(texts), geometry.text);

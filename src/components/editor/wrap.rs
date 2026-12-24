@@ -12,12 +12,14 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
+use ropey::Rope;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::buffer::{Buffer, Position};
+use crate::git::Side;
 
 use super::text_layout::{Cell, TabWidth, column_at_display, display_column, width_at};
-use super::view_state::ViewState;
+use super::view_state::{AlignedRows, ViewState};
 
 /// A line longer than this many bytes is not wrapped (fixed, and says nothing about it).
 pub(crate) const MAX_WRAPPED_BYTES: usize = 100_000;
@@ -266,9 +268,10 @@ impl WrapCache {
 
 /// The affinity of the cursor: the position is drawn at the end of the row before it. It
 /// lives for the operation that set it and the next one, so every other operation clears it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Affinity {
-    position: Position,
+    /// One for each cursor that is drawn so.
+    positions: Vec<Position>,
     /// Set by the last operation; the next one reads it and ages it.
     fresh: bool,
 }
@@ -282,10 +285,9 @@ impl ViewState {
         }
     }
 
-    /// Whether lines are wrapped here: the setting is on and the view is not a side of a
-    /// diff (which stays unwrapped for now), and the width is known.
+    /// Whether lines are wrapped here: the setting is on and the width is known.
     pub(crate) fn is_wrapping(&self) -> bool {
-        self.wrap && self.aligned.is_none() && self.wrap_width > 0
+        self.wrap && self.wrap_width > 0
     }
 
     /// How `line` is cut, one row when wrap is off or the line is too long.
@@ -302,16 +304,35 @@ impl ViewState {
         self.wraps.rows(&content, self.wrap_width, self.tab_width)
     }
 
-    /// Whether the cursor at `head` is drawn at the end of the row before it.
-    pub(crate) fn affinity_at(&self, head: Position) -> bool {
-        self.affinity.is_some_and(|a| a.position == head)
+    /// How many screen rows `line` of the text of the other side of a diff takes.
+    fn other_height(&self, other: &Rope, line: usize) -> usize {
+        let Some(slice) = other.get_line(line) else {
+            return 1;
+        };
+        // The line break is at most two bytes.
+        if slice.len_bytes() > MAX_WRAPPED_BYTES + 2 {
+            return 1;
+        }
+        let content = slice.to_string();
+        let content = content.trim_end_matches(['\n', '\r']);
+        self.wraps
+            .rows(content, self.wrap_width, self.tab_width)
+            .count()
     }
 
-    /// The cursor at `position` is drawn at the end of the row before it (or, with `None`,
-    /// it is not).
-    pub(super) fn set_affinity(&mut self, position: Option<Position>) {
-        self.affinity = position.map(|position| Affinity {
-            position,
+    /// Whether the cursor at `head` is drawn at the end of the row before it.
+    pub(crate) fn affinity_at(&self, head: Position) -> bool {
+        self.affinity
+            .as_ref()
+            .is_some_and(|affinity| affinity.positions.contains(&head))
+    }
+
+    /// The cursors at `positions` are drawn at the end of the row before them; no others
+    /// are.
+    pub(super) fn set_affinity(&mut self, positions: impl IntoIterator<Item = Position>) {
+        let positions: Vec<Position> = positions.into_iter().collect();
+        self.affinity = (!positions.is_empty()).then_some(Affinity {
+            positions,
             fresh: true,
         });
     }
@@ -346,6 +367,11 @@ pub(crate) struct Slot {
     pub(super) line: usize,
     pub(super) row: usize,
     pub(super) rows: Arc<Rows>,
+    /// Padding that keeps the two sides of a diff in step. `line` and `row` are then the
+    /// last row above it, which is what a click there means.
+    pub(super) filler: bool,
+    /// The row is in a changed stretch of a diff.
+    pub(super) changed: bool,
 }
 
 impl Slot {
@@ -370,7 +396,65 @@ impl<'a> Layout<'a> {
             line,
             row,
             rows: self.view.rows(self.buffer, line),
+            filler: false,
+            changed: false,
         }
+    }
+
+    /// The rows of one side of a diff from screen row `sub` of row `start` of the
+    /// alignment, `height` of them at most.
+    fn aligned_slots(
+        &self,
+        aligned: &AlignedRows,
+        start: usize,
+        sub: usize,
+        height: usize,
+    ) -> Vec<Slot> {
+        let alignment = aligned.alignment();
+        let side = aligned.side();
+        let other_side = match side {
+            Side::Old => Side::New,
+            Side::New => Side::Old,
+        };
+        let lines = self.buffer.len_lines();
+        let mut slots = Vec::with_capacity(height);
+        let mut above = None;
+        let mut first = sub;
+        for row in start..alignment.rows() {
+            if slots.len() >= height {
+                break;
+            }
+            let own = alignment.line_at(side, row).filter(|&line| line < lines);
+            let own_height = own.map_or(0, |line| self.view.rows(self.buffer, line).count());
+            let other_height = alignment
+                .line_at(other_side, row)
+                .map_or(0, |line| self.view.other_height(&aligned.other, line));
+            let changed = alignment.is_changed(row);
+            for at in first..own_height.max(other_height).max(1) {
+                if slots.len() >= height {
+                    break;
+                }
+                let slot = match own {
+                    Some(line) if at < own_height => {
+                        above = Some((line, at));
+                        self.slot(line, at)
+                    }
+                    _ => {
+                        let (line, at) = above.unwrap_or_else(|| {
+                            let line = alignment.nearest_line(side, row).min(lines - 1);
+                            (line, self.view.rows(self.buffer, line).count() - 1)
+                        });
+                        Slot {
+                            filler: true,
+                            ..self.slot(line, at)
+                        }
+                    }
+                };
+                slots.push(Slot { changed, ..slot });
+            }
+            first = 0;
+        }
+        slots
     }
 
     /// The line and row at the top of the text.
@@ -398,6 +482,9 @@ impl<'a> Layout<'a> {
 
     /// The rows on screen, `height` of them at most, fewer at the end of the text.
     pub(super) fn slots(&self, height: usize) -> Vec<Slot> {
+        if let Some(aligned) = &self.view.aligned {
+            return self.aligned_slots(aligned, aligned.start(), aligned.sub, height);
+        }
         let mut slots = Vec::with_capacity(height);
         let (mut line, mut row) = self.top();
         if line >= self.buffer.len_lines() {
@@ -411,6 +498,35 @@ impl<'a> Layout<'a> {
             }
         }
         slots
+    }
+
+    /// The new top of a side of a diff, when row `row` of `line` is below the view that
+    /// starts at `top`: the filler rows count, so the tops are tried one by one, going up
+    /// from the cursor's row while it stays in view.
+    fn aligned_top_for(
+        &self,
+        line: usize,
+        row: usize,
+        top: (usize, usize),
+        height: usize,
+    ) -> Option<(usize, usize)> {
+        let aligned = self.view.aligned.as_ref()?;
+        let shows = |from: (usize, usize)| {
+            let start = aligned.alignment().row_of(aligned.side(), from.0);
+            let slots = self.aligned_slots(aligned, start, from.1, height);
+            offset_in(&slots, line, row).is_some()
+        };
+        if line - top.0 < height && shows(top) {
+            return None;
+        }
+        let mut best = (line, row);
+        for _ in 1..height {
+            match self.step(best.0, best.1, false) {
+                Some(previous) if shows(previous) => best = previous,
+                _ => break,
+            }
+        }
+        Some(best)
     }
 
     /// How many rows below the top of the text the row of `position` is, when that is less
@@ -429,6 +545,9 @@ impl<'a> Layout<'a> {
             .view
             .rows(self.buffer, position.line)
             .row_of(position.column, end_of_previous);
+        if self.view.aligned.is_some() {
+            return offset_in(&self.slots(height), position.line, row);
+        }
         let (mut line, mut at) = (top_line, top_row);
         for offset in 0..height {
             if (line, at) == (position.line, row) {
@@ -465,17 +584,11 @@ impl<'a> Layout<'a> {
     /// whether it is drawn at the end of its row. Below the last row it is the end of the
     /// text.
     pub(super) fn position_at(&self, offset: usize, display: usize) -> (Position, bool) {
-        let (mut line, mut row) = self.top();
-        for _ in 0..offset {
-            match self.step(line, row, true) {
-                Some(next) => (line, row) = next,
-                None => {
-                    let last = self.buffer.len_lines() - 1;
-                    let end = self.buffer.line_len(last).unwrap_or(0);
-                    return (Position::new(last, end), false);
-                }
-            }
-        }
+        let Some((line, row)) = self.slots(offset + 1).get(offset).map(|s| (s.line, s.row)) else {
+            let last = self.buffer.len_lines() - 1;
+            let end = self.buffer.line_len(last).unwrap_or(0);
+            return (Position::new(last, end), false);
+        };
         let rows = self.view.rows(self.buffer, line);
         let content = self.buffer.line_content(line).unwrap_or_default();
         let tab = self.view.tab_width;
@@ -486,6 +599,13 @@ impl<'a> Layout<'a> {
         let (column, at_end) = column_in_row(&content, &rows, row, display, tab);
         (Position::new(line, column), at_end)
     }
+}
+
+/// Where row `row` of `line` is among `slots`.
+fn offset_in(slots: &[Slot], line: usize, row: usize) -> Option<usize> {
+    slots
+        .iter()
+        .position(|slot| !slot.filler && slot.line == line && slot.row == row)
 }
 
 /// Scrolls the minimum needed to bring the row of `position` into a viewport of `height`
@@ -510,6 +630,8 @@ pub(super) fn scroll_to_show(
     let above = position.line < top_line || (position.line == top_line && row < top_row);
     let new_top = if above {
         Some((position.line, row))
+    } else if view.aligned.is_some() {
+        layout.aligned_top_for(position.line, row, (top_line, top_row), height)
     } else if layout
         .row_offset(position, end_of_previous, height)
         .is_none()

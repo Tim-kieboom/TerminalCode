@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use ratatui::layout::Rect;
+use ropey::Rope;
 
 use crate::buffer::{Buffer, Position, Selections};
 use crate::git::{Alignment, Side};
@@ -18,6 +19,8 @@ pub(crate) struct ViewState {
     pub(super) wrap: bool,
     /// The width of the text area, as last drawn.
     pub(super) wrap_width: usize,
+    /// The most cells a row is cut to: the two sides of a diff are cut at the same width.
+    wrap_cap: Option<usize>,
     /// Marks on whitespace, line numbers and column guides.
     pub(super) display: super::display::DisplayOptions,
     /// The cuts of the lines seen.
@@ -55,6 +58,25 @@ pub(crate) struct AlignedRows {
     side: Side,
     /// The row of the alignment at the top of the text.
     start: usize,
+    /// With wrap, the screen row of that row of the alignment that is at the top.
+    pub(super) sub: usize,
+    /// The text of the other side: with wrap, a row of the alignment is as tall as the
+    /// taller of its two lines.
+    pub(super) other: Rope,
+}
+
+impl AlignedRows {
+    pub(super) fn alignment(&self) -> &Alignment {
+        &self.alignment
+    }
+
+    pub(super) fn side(&self) -> Side {
+        self.side
+    }
+
+    pub(super) fn start(&self) -> usize {
+        self.start
+    }
 }
 
 /// What stands in one row of the text area.
@@ -141,14 +163,28 @@ impl ViewState {
         self.tab_width = tab_width;
     }
 
-    /// Lays the view out in the rows of `alignment`, as `side` of it.
-    pub(crate) fn set_aligned(&mut self, alignment: Arc<Alignment>, side: Side) {
+    /// Lays the view out in the rows of `alignment`, as `side` of it, next to the `other`
+    /// text.
+    pub(crate) fn set_aligned(&mut self, alignment: Arc<Alignment>, side: Side, other: Rope) {
         let start = alignment.row_of(side, self.scroll.top);
         self.aligned = Some(AlignedRows {
             alignment,
             side,
             start,
+            sub: 0,
+            other,
         });
+    }
+
+    /// Cuts rows at `cap` cells when the text area is wider.
+    pub(crate) fn set_wrap_cap(&mut self, cap: usize) {
+        self.wrap_cap = Some(cap);
+    }
+
+    /// Makes this view cut its lines as `other` does.
+    pub(crate) fn wrap_like(&mut self, other: &ViewState) {
+        self.set_wrap(other.wrap);
+        self.set_tab_width(other.tab_width);
     }
 
     /// Lays the view out in rows of its own again.
@@ -161,18 +197,29 @@ impl ViewState {
         self.aligned.as_ref().map(|aligned| aligned.start)
     }
 
-    /// Starts the rows at `row`, for a view that follows another one.
-    pub(crate) fn set_aligned_start(&mut self, row: usize) {
+    /// With wrap, the screen row of the top row of the alignment that is at the top.
+    pub(crate) fn aligned_sub(&self) -> usize {
+        self.aligned.as_ref().map_or(0, |aligned| aligned.sub)
+    }
+
+    /// Starts the rows at screen row `sub` of row `row`, for a view that follows another one.
+    pub(crate) fn set_aligned_start(&mut self, row: usize, sub: usize) {
         if let Some(aligned) = &mut self.aligned {
             aligned.start = row;
+            aligned.sub = sub;
         }
     }
 
     /// Takes the top of the rows from the scroll, after the scroll was set.
-    pub(crate) fn sync_aligned_start(&mut self) {
+    pub(crate) fn sync_aligned_start(&mut self, buffer: &Buffer) {
         let top = self.scroll.top;
+        let sub = match self.is_wrapping() {
+            true => self.rows(buffer, top).row_of(self.scroll.top_column, false),
+            false => 0,
+        };
         if let Some(aligned) = &mut self.aligned {
             aligned.start = aligned.alignment.row_of(aligned.side, top);
+            aligned.sub = sub;
         }
     }
 
@@ -247,6 +294,7 @@ impl ViewState {
             seen_view: None,
             last_edit: None,
             aligned: None,
+            wrap_cap: None,
             ..self.clone()
         }
     }
@@ -288,7 +336,8 @@ impl ViewState {
     pub(crate) fn set_viewport(&mut self, text_area: Rect) {
         self.text_area = Some(text_area);
         self.viewport_height = usize::from(text_area.height);
-        self.wrap_width = usize::from(text_area.width);
+        let width = usize::from(text_area.width);
+        self.wrap_width = self.wrap_cap.map_or(width, |cap| width.min(cap));
     }
 
     /// The line whose marker (the last column of the gutter, where the marks of git, the
@@ -310,7 +359,7 @@ impl ViewState {
             // Only the first row of a line has a marker.
             let slots = super::wrap::Layout::new(buffer, self).slots(offset + 1);
             let slot = slots.get(offset)?;
-            return (on_marker && slot.row == 0).then_some(slot.line);
+            return (on_marker && slot.row == 0 && !slot.filler).then_some(slot.line);
         }
         match self.row_at(offset, lines) {
             Row::Line(line) if on_marker => Some(line),

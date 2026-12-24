@@ -130,9 +130,9 @@ impl DiffTab {
             return;
         }
         self.alignment = Arc::new(Alignment::new(&self.hashes, &line_hashes(document)));
-        view.set_aligned(Arc::clone(&self.alignment), Side::New);
+        view.set_aligned(Arc::clone(&self.alignment), Side::New, self.base.snapshot());
         self.view
-            .set_aligned(Arc::clone(&self.alignment), Side::Old);
+            .set_aligned(Arc::clone(&self.alignment), Side::Old, document.snapshot());
     }
 
     /// Asks the syntax worker for the colors of the part of the left text in view.
@@ -370,8 +370,19 @@ impl Workspace {
         diff.refresh(document, &mut tab.view);
         let (_, body) = header_and_body(area);
         let (left, right) = sides_of(body);
+        // Both sides wrap alike and at the same width, so that their rows stay in step.
+        diff.view.wrap_like(&tab.view);
+        let width =
+            crate::components::editor::render::text_width(document, &tab.view, right, frame).min(
+                crate::components::editor::render::text_width(&diff.base, &diff.view, left, frame),
+            );
+        tab.view.set_wrap_cap(width);
+        diff.view.set_wrap_cap(width);
         crate::components::editor::render::prepare(document, &mut tab.view, right, frame);
-        let start = tab.view.aligned_start().unwrap_or(0);
+        let start = (
+            tab.view.aligned_start().unwrap_or(0),
+            tab.view.aligned_sub(),
+        );
         crate::components::editor::render::prepare_following(
             &diff.base,
             &mut diff.view,
