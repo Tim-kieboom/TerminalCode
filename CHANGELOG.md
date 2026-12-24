@@ -52,6 +52,7 @@ The last release before 1.0.0 that still changes names: the next ones keep what 
 - **Saving:** the settings `trim_trailing_whitespace` and `insert_final_newline` (both off), made as one undo step with the
   cursors kept; and `.editorconfig` is read for `indent_style`, `indent_size`, `tab_width`, `trim_trailing_whitespace` and
   `insert_final_newline` (it wins over `settings.json` for the files it names).
+- **View:** the settings `render_whitespace`, `line_numbers` (`on`, `relative`, `off`) and `rulers`.
 - **Language servers:** find references (`shift+f12`, a list grouped by file; `f4` and `shift+f4` step through the places).
 - **Tabs** of files with the same name show the end of their path (`foo/mod.rs`, `bar/mod.rs`).
 - **Fixed:** a view with many ranges to color (the Changes tab of a file with more than eight hunks) left the later hunks

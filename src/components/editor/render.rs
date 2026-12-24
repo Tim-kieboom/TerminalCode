@@ -11,6 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::buffer::{Buffer, Position, Selection};
+use crate::components::editor::display::{LineNumbers, RenderWhitespace};
 use crate::components::editor::matching;
 use crate::components::editor::text_layout::{self, Cell, digits, display_column, visible_cells};
 use crate::components::editor::wrap::{self as wraps, Layout, Slot};
@@ -24,6 +25,7 @@ use crate::ui::cursor::{dim_cell, extra_cell as extra_cursor_cell};
 use crate::ui::pane_frame::PaneFrame;
 use crate::ui::theme::Theme;
 use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 /// Smallest line-number column, in digits.
 /// What stands in the gutter of the line the program is stopped on.
@@ -40,13 +42,16 @@ fn breakpoint_mark(kind: crate::breakpoints::Kind) -> (&'static str, &'static st
 
 /// What stands in the gutter of a line the server has code actions for.
 const ACTION_MARK: &str = "●";
+const SPACE_MARK: &str = "·";
+const TAB_MARK: &str = "→";
+const RULER: &str = "│";
 const MIN_GUTTER_DIGITS: usize = 3;
 
 /// Records where the text will be drawn inside `area`, keeps the scroll inside
 /// the text and, if the cursor, the text or the area changed, scrolls so the
 /// cursor stays visible.
 pub(crate) fn prepare(buffer: &Buffer, view: &mut ViewState, area: Rect, frame: &PaneFrame) {
-    let geometry = Geometry::new(frame.inner(area), buffer.len_lines());
+    let geometry = Geometry::new(frame.inner(area), buffer.len_lines(), view);
     view.set_viewport(geometry.text);
     view.set_gutter(geometry.gutter);
     view.clamp_scroll(buffer.len_lines());
@@ -66,7 +71,7 @@ pub(crate) fn prepare_following(
     frame: &PaneFrame,
     start: usize,
 ) {
-    let geometry = Geometry::new(frame.inner(area), buffer.len_lines());
+    let geometry = Geometry::new(frame.inner(area), buffer.len_lines(), view);
     view.set_viewport(geometry.text);
     view.set_gutter(geometry.gutter);
     view.set_aligned_start(start);
@@ -128,7 +133,7 @@ pub(crate) fn draw(
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let geometry = Geometry::new(inner, buffer.len_lines());
+    let geometry = Geometry::new(inner, buffer.len_lines(), view);
     let overlays = Overlays {
         syntax,
         find,
@@ -142,6 +147,7 @@ pub(crate) fn draw(
             .flatten(),
     };
     draw_lines(frame, theme, buffer, view, &overlays, &geometry);
+    draw_rulers(frame, theme, view, geometry.text);
     if !cursor {
         return;
     }
@@ -192,8 +198,13 @@ struct Geometry {
     text: Rect,
 }
 impl Geometry {
-    fn new(inner: Rect, line_count: usize) -> Self {
-        let gutter_width = (digits(line_count).max(MIN_GUTTER_DIGITS) + 1) as u16;
+    fn new(inner: Rect, line_count: usize, view: &ViewState) -> Self {
+        let number_width = match view.display().line_numbers {
+            LineNumbers::Off => 0,
+            LineNumbers::On | LineNumbers::Relative => digits(line_count).max(MIN_GUTTER_DIGITS),
+        };
+        // The column of the marks stays when there are no numbers.
+        let gutter_width = (number_width + 1) as u16;
         let gutter_width = gutter_width.min(inner.width);
         Self {
             gutter: Rect {
@@ -290,6 +301,38 @@ fn draw_lines(
     frame.render_widget(Paragraph::new(texts), geometry.text);
 }
 
+/// A faint line after each column of the `rulers` setting, only where nothing else is drawn.
+fn draw_rulers(frame: &mut Frame, theme: &Theme, view: &ViewState, text: Rect) {
+    let style = dim_style(theme, "editor.ruler");
+    let left = view.scroll().left;
+    for &column in view.display().rulers.iter() {
+        let Some(offset) = usize::from(column).checked_sub(left) else {
+            continue;
+        };
+        if offset >= usize::from(text.width) {
+            continue;
+        }
+        let x = text.x + offset as u16;
+        let buffer = frame.buffer_mut();
+        for y in text.top()..text.bottom() {
+            // The second cell of a wide character belongs to it.
+            let is_covered = x > text.x && buffer[(x - 1, y)].symbol().width() > 1;
+            let cell = &mut buffer[(x, y)];
+            if !is_covered && cell.symbol() == " " {
+                cell.set_symbol(RULER).set_style(style);
+            }
+        }
+    }
+}
+
+/// The style of `slot`, or that of the line numbers when the theme has no such slot.
+fn dim_style(theme: &Theme, slot: &str) -> Style {
+    match theme.contains(slot) {
+        true => theme.style(slot),
+        false => theme.style("editor.line_number"),
+    }
+}
+
 /// What it takes to draw the lines of one editor, one line at a time.
 struct LineDrawer<'a> {
     theme: &'a Theme,
@@ -309,8 +352,15 @@ impl LineDrawer<'_> {
         };
         let number_style = self.theme.style(number_slot);
         let width = usize::from(self.geometry.gutter.width).saturating_sub(1);
+        let number = match self.view.display().line_numbers {
+            LineNumbers::Off => String::new(),
+            LineNumbers::Relative if line != head_line => {
+                format!("{:>width$}", line.abs_diff(head_line))
+            }
+            LineNumbers::On | LineNumbers::Relative => format!("{:>width$}", line + 1),
+        };
         Line::from(vec![
-            Span::styled(format!("{:>width$}", line + 1), number_style),
+            Span::styled(number, number_style),
             self.gutter_mark(line, number_style),
         ])
     }
@@ -477,6 +527,8 @@ impl LineDrawer<'_> {
             .overlays
             .find
             .map_or(&[][..], |find| find.matches_on_line(line));
+        let marks = Whitespace::new(self.view.display().whitespace, content, &cells);
+        let mark_style = dim_style(theme, "editor.whitespace");
         cells
             .into_iter()
             .map(|cell| {
@@ -496,7 +548,11 @@ impl LineDrawer<'_> {
                 } else {
                     base
                 };
-                Span::styled(cell.text, underlines.apply(cell.grapheme, style))
+                let (text, style) = match marks.of(&cell) {
+                    Some(mark) => (mark, style.patch(mark_style)),
+                    None => (cell.text, style),
+                };
+                Span::styled(text, underlines.apply(cell.grapheme, style))
             })
             .collect()
     }
@@ -528,6 +584,79 @@ impl LineDrawer<'_> {
             Span::raw(" ".repeat(INLINE_GAP)),
             Span::styled(fit(&message, room), self.theme.style(slot_of(severity))),
         ]
+    }
+}
+
+/// The marks on the spaces and tabs among the cells of one line.
+struct Whitespace<'a> {
+    mode: RenderWhitespace,
+    /// The graphemes from `first` on, for a line that is not all ASCII.
+    graphemes: Vec<&'a str>,
+    first: usize,
+    content: &'a str,
+    /// The grapheme where the spaces and tabs at the end of the line start.
+    trailing_from: usize,
+}
+
+impl<'a> Whitespace<'a> {
+    fn new(mode: RenderWhitespace, content: &'a str, cells: &[Cell]) -> Self {
+        let mut found = Self {
+            mode,
+            graphemes: Vec::new(),
+            first: cells.first().map_or(0, |cell| cell.grapheme),
+            content,
+            trailing_from: 0,
+        };
+        if mode == RenderWhitespace::None {
+            return found;
+        }
+        let is_ascii = content.is_ascii();
+        if !is_ascii {
+            let count = cells
+                .last()
+                .map_or(0, |cell| cell.grapheme + 1 - found.first);
+            found.graphemes = content
+                .graphemes(true)
+                .skip(found.first)
+                .take(count)
+                .collect();
+        }
+        if mode == RenderWhitespace::Trailing {
+            let kept = content.trim_end_matches([' ', '\t']);
+            found.trailing_from = match is_ascii {
+                true => kept.len(),
+                false => kept.graphemes(true).count(),
+            };
+        }
+        found
+    }
+
+    /// What to draw for `cell` instead of its blanks, when it gets a mark.
+    fn of(&self, cell: &Cell) -> Option<String> {
+        if self.mode == RenderWhitespace::None {
+            return None;
+        }
+        let grapheme = match self.graphemes.is_empty() {
+            true => self.content.get(cell.grapheme..cell.grapheme + 1)?,
+            false => self.graphemes.get(cell.grapheme - self.first)?,
+        };
+        let is_wanted = match self.mode {
+            RenderWhitespace::None => false,
+            RenderWhitespace::Tabs => grapheme == "\t",
+            RenderWhitespace::Trailing => cell.grapheme >= self.trailing_from,
+            RenderWhitespace::All => true,
+        };
+        if !is_wanted {
+            return None;
+        }
+        match grapheme {
+            " " => Some(SPACE_MARK.to_owned()),
+            "\t" => Some(format!(
+                "{TAB_MARK}{}",
+                " ".repeat(cell.text.len().saturating_sub(1))
+            )),
+            _ => None,
+        }
     }
 }
 

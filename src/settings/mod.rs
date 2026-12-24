@@ -15,6 +15,7 @@ use thiserror::Error;
 
 pub(crate) mod update;
 
+use crate::components::editor::display::{DisplayOptions, LineNumbers, RenderWhitespace};
 use crate::components::editor::{IndentKind, IndentPrefs, TabWidth};
 use crate::lsp::{ConfigError, LanguageServers};
 
@@ -79,6 +80,12 @@ pub(crate) struct Settings {
     pub(crate) trim_trailing_whitespace: bool,
     /// Whether a save ends a file that is not empty with a line ending.
     pub(crate) insert_final_newline: bool,
+    /// Which spaces and tabs are drawn with a mark.
+    pub(crate) render_whitespace: RenderWhitespace,
+    /// What the numbers left of the text say.
+    pub(crate) line_numbers: LineNumbers,
+    /// The columns after which a faint line is drawn.
+    pub(crate) rulers: Vec<u16>,
     /// Whether the tabs and panes of the last run in a project folder come back.
     pub(crate) restore_session: RestoreSession,
     /// Extra plugin indexes, by URL (an `index.json` like the official one). Their
@@ -109,6 +116,9 @@ impl Default for Settings {
             wrap: false,
             trim_trailing_whitespace: false,
             insert_final_newline: false,
+            render_whitespace: RenderWhitespace::default(),
+            line_numbers: LineNumbers::default(),
+            rulers: Vec::new(),
             restore_session: RestoreSession::default(),
             detect_indent: true,
             plugin_sources: Vec::new(),
@@ -170,6 +180,15 @@ impl Settings {
             kind: self.indent_style,
             size: self.tab_size,
             detect: self.detect_indent,
+        }
+    }
+
+    /// What the editor views draw besides the text.
+    pub(crate) fn display_options(&self) -> DisplayOptions {
+        DisplayOptions {
+            whitespace: self.render_whitespace,
+            line_numbers: self.line_numbers,
+            rulers: self.rulers.as_slice().into(),
         }
     }
 
@@ -243,6 +262,10 @@ impl Settings {
                 .unwrap_or(defaults.trim_trailing_whitespace),
             insert_final_newline: take(&mut map, "insert_final_newline")?
                 .unwrap_or(defaults.insert_final_newline),
+            render_whitespace: take(&mut map, "render_whitespace")?
+                .unwrap_or(defaults.render_whitespace),
+            line_numbers: take(&mut map, "line_numbers")?.unwrap_or(defaults.line_numbers),
+            rulers: take(&mut map, "rulers")?.unwrap_or(defaults.rulers),
             restore_session: take(&mut map, "restore_session")?.unwrap_or(defaults.restore_session),
             plugin_sources: plugin_sources(take::<Vec<String>>(&mut map, "plugin_sources")?),
             plugin_file_types: plugin_file_types(take(&mut map, "plugin_file_types")?),

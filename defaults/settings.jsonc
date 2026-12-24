@@ -77,6 +77,17 @@
     // uses: \n or \r\n). Made together with the setting above, as one undo step.
     "insert_final_newline": false,
 
+    // Which spaces and tabs are drawn with a mark: "none", "tabs" (every tab),
+    // "trailing" (those at the end of a line) or "all".
+    "render_whitespace": "none",
+
+    // The numbers left of the text: "on", "relative" (the cursor's line has its number,
+    // the others how far they are from it) or "off".
+    "line_numbers": "on",
+
+    // Columns after which a faint line is drawn, for example [80, 100]. [] draws none.
+    "rulers": [],
+
     // What happens to the open files and the panes when you start trcode in a
     // project folder without naming a file: "always" brings the tabs of the last
     // run back (each with its cursor and scroll, pinned tabs, the split panes),

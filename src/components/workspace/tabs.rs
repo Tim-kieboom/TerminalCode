@@ -231,6 +231,7 @@ impl Workspace {
         };
         view.set_tab_width(width);
         view.set_wrap(self.wrap);
+        view.set_display(self.display.clone());
         Tab {
             id: ViewId::new(self.take_id()),
             document,

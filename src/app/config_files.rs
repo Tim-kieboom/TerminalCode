@@ -255,6 +255,11 @@ impl App {
             self.state.workspace_mut().set_wrap(self.settings.wrap);
             self.needs_redraw = true;
         }
+        let display = self.settings.display_options();
+        if display != before.display_options() {
+            self.state.workspace_mut().set_display(display);
+            self.needs_redraw = true;
+        }
         if self.settings.auto_close_pairs != before.auto_close_pairs {
             let auto_close = AutoClose::from_setting(self.settings.auto_close_pairs);
             self.state.workspace_mut().set_auto_close(auto_close);

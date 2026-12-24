@@ -2,6 +2,7 @@
 
 use super::{Document, EditEvent, SaveHygiene, Workspace};
 use crate::buffer::{Buffer, Encoding, FileError};
+use crate::components::editor::display::DisplayOptions;
 use crate::components::editor::{AutoClose, IndentPrefs, ViewState, display_name};
 use crate::components::popups::quit_prompt::Item;
 use crate::files::paths::canonical;
@@ -308,6 +309,18 @@ impl Workspace {
     /// Applies the settings of what a save tidies, from the next save on.
     pub(crate) fn set_save_hygiene(&mut self, hygiene: SaveHygiene) {
         self.hygiene = hygiene;
+    }
+
+    /// Applies the settings of the marks, line numbers and guides, in every pane and in the
+    /// tabs opened from now on.
+    pub(crate) fn set_display(&mut self, display: DisplayOptions) {
+        self.empty.1.set_display(display.clone());
+        for tab in self.panes.iter_mut().flat_map(|pane| pane.tabs.iter_mut()) {
+            if tab.excerpt.is_none() {
+                tab.view.set_display(display.clone());
+            }
+        }
+        self.display = display;
     }
 
     /// Applies the setting that wraps long lines, in every pane and in the tabs opened from now on.

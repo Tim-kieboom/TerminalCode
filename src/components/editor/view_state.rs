@@ -18,6 +18,8 @@ pub(crate) struct ViewState {
     pub(super) wrap: bool,
     /// The width of the text area, as last drawn.
     pub(super) wrap_width: usize,
+    /// Marks on whitespace, line numbers and column guides.
+    pub(super) display: super::display::DisplayOptions,
     /// The cuts of the lines seen.
     pub(super) wraps: super::wrap::WrapCache,
     /// The cursor is drawn at the end of the row before it (see `wrap::Affinity`).
@@ -71,6 +73,14 @@ impl ViewState {
             indent,
             ..Self::default()
         }
+    }
+
+    pub(crate) fn set_display(&mut self, display: super::display::DisplayOptions) {
+        self.display = display;
+    }
+
+    pub(super) fn display(&self) -> &super::display::DisplayOptions {
+        &self.display
     }
 
     pub(crate) fn selections(&self) -> &Selections {

@@ -97,6 +97,13 @@ modifiers = ["reversed"]
 ["editor.line_number"]
 text = "@faint"
 
+# The marks of `render_whitespace` and the lines of `rulers`
+["editor.whitespace"]
+text = "@faint"
+
+["editor.ruler"]
+text = "@faint"
+
 ["editor.line_number.current"]
 text = "@accent_text"
 

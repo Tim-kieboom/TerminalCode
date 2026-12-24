@@ -17,6 +17,7 @@ use ratatui::layout::Rect;
 use serde::Deserialize;
 
 use crate::buffer::{Buffer, DiskChange};
+use crate::components::editor::display::DisplayOptions;
 use crate::components::editor::{
     AutoClose, Editor, IndentPrefs, IndentStyle, ViewState, display_name,
 };
@@ -175,6 +176,8 @@ pub(crate) struct Workspace {
     indent_prefs: IndentPrefs,
     auto_close: AutoClose,
     wrap: bool,
+    /// Marks on whitespace, line numbers and column guides, for new tabs.
+    display: DisplayOptions,
     /// What a save tidies in a file.
     hygiene: hygiene::SaveHygiene,
     /// The edits made since they were last taken, for whatever keeps places in
@@ -220,6 +223,7 @@ impl Workspace {
             auto_close: AutoClose::default(),
             hygiene: hygiene::SaveHygiene::default(),
             wrap: false,
+            display: DisplayOptions::default(),
             edit_events: Vec::new(),
         };
         let (view, buffer) = editor.into_parts();

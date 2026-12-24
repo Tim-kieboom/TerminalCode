@@ -16,6 +16,7 @@ pub(crate) use view_state::{Row, ViewState};
 
 mod clipboard_ops;
 mod comment;
+pub(crate) mod display;
 mod indent;
 pub(crate) mod matching;
 mod motion;
