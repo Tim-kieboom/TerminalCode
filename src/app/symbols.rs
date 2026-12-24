@@ -310,7 +310,12 @@ fn item(symbol: &Symbol, project: Option<&std::path::Path>) -> Item {
     let mut detail = symbol.container.clone().unwrap_or_default();
     if let Some(root) = project {
         let path = uri_to_path(&symbol.uri).unwrap_or_else(|| symbol.uri.clone().into());
-        let place = format!("{}:{}", short_path(&path, root), symbol.start.line + 1);
+        // The root is in its canonical form; so is the path, unless it is already under it.
+        let shown = match path.starts_with(root) {
+            true => short_path(&path, root),
+            false => short_path(&canonical(&path), root),
+        };
+        let place = format!("{shown}:{}", symbol.start.line + 1);
         detail = match detail.is_empty() {
             true => place,
             false => format!("{detail}  {place}"),
