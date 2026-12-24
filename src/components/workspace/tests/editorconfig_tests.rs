@@ -175,3 +175,84 @@ fn a_text_with_no_file_has_no_rules() {
 
     assert_eq!(indent(&workspace), IndentStyle::default());
 }
+
+/// What is in the file after `text` was typed into the one at `path` and saved.
+fn typed_and_saved(path: &Path, text: &str) -> Vec<u8> {
+    let mut workspace = opened(path);
+    let id = workspace.active_document_id().unwrap();
+    workspace
+        .edit_document(id, |editor| editor.insert_text(text))
+        .unwrap()
+        .unwrap();
+    workspace.save_active().unwrap();
+    fs::read(path).unwrap()
+}
+
+#[test]
+fn an_empty_file_gets_the_line_ending_and_encoding_of_the_project() {
+    let (_dir, path) = project(
+        "[*]\nend_of_line = crlf\ncharset = utf-8-bom\n",
+        "a.txt",
+        "",
+    );
+
+    assert_eq!(
+        opened(&path).active_format_label().unwrap(),
+        "UTF-8 BOM  CRLF"
+    );
+    let written = typed_and_saved(&path, "a");
+    assert_eq!(written, b"\xEF\xBB\xBFa");
+}
+
+#[test]
+fn a_file_that_does_not_exist_yet_gets_them_too_and_new_lines_end_that_way() {
+    let (dir, _) = project("[*]\nend_of_line = crlf\ncharset = utf-16le\n", "a.txt", "");
+    let path = dir.path().join("new.txt");
+    let mut workspace = Workspace::new(Editor::default());
+    workspace.open_buffer(crate::buffer::Buffer::open_or_new(&path).unwrap());
+
+    let id = workspace.active_document_id().unwrap();
+    workspace
+        .edit_document(id, |editor| {
+            editor.insert_text("a")?;
+            editor.insert_newline()
+        })
+        .unwrap()
+        .unwrap();
+    workspace.save_active().unwrap();
+
+    assert_eq!(fs::read(&path).unwrap(), b"\xFF\xFEa\0\r\0\n\0");
+}
+
+#[test]
+fn a_file_with_text_keeps_its_own_line_ending_and_encoding() {
+    let (_dir, path) = project(
+        "[*]\nend_of_line = crlf\ncharset = utf-16le\n",
+        "a.txt",
+        "a\nb\n",
+    );
+
+    assert_eq!(opened(&path).active_format_label().unwrap(), "UTF-8  LF");
+    assert_eq!(typed_and_saved(&path, "x"), b"xa\nb\n");
+}
+
+#[test]
+fn an_empty_file_with_a_byte_order_mark_keeps_it() {
+    let (_dir, path) = project("[*]\ncharset = utf-16be\n", "a.txt", "\u{feff}");
+
+    assert_eq!(
+        opened(&path).active_format_label().unwrap(),
+        "UTF-8 BOM  LF"
+    );
+}
+
+#[test]
+fn latin1_is_written_as_single_bytes_and_cr_is_ignored() {
+    let (_dir, path) = project("[*]\ncharset = latin1\nend_of_line = cr\n", "a.txt", "");
+
+    assert_eq!(
+        opened(&path).active_format_label().unwrap(),
+        "windows-1252  LF"
+    );
+    assert_eq!(typed_and_saved(&path, "é"), b"\xE9");
+}

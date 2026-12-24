@@ -1,7 +1,7 @@
 //! Opening, finding and closing documents, and what is known about them.
 
 use super::{Document, EditEvent, SaveHygiene, Workspace};
-use crate::buffer::{Buffer, Encoding, FileError};
+use crate::buffer::{Buffer, Encoding, FileError, LineEnding};
 use crate::components::editor::display::DisplayOptions;
 use crate::components::editor::{AutoClose, IndentPrefs, ViewState, display_name};
 use crate::components::popups::quit_prompt::Item;
@@ -266,6 +266,7 @@ impl Workspace {
         let read_only = buffer.sync_read_only();
         let id = DocumentId::new(self.take_id());
         let rules = rules_of(&buffer);
+        format_new_file(&mut buffer, &rules);
         let indent = self.indent_prefs.style_with(&buffer, &rules);
         self.docs_version += 1;
         self.documents.insert(
@@ -342,6 +343,26 @@ impl Workspace {
         self.documents
             .get_mut(&id)
             .expect("every tab refers to an open document")
+    }
+}
+
+/// Gives a file that has nothing in it yet (a new one, or an empty one) the line ending and the
+/// encoding the project's `.editorconfig` names. A file with text keeps its own: nothing is
+/// converted without being asked. `end_of_line = cr` is ignored, there is no such ending here.
+fn format_new_file(buffer: &mut Buffer, rules: &crate::editorconfig::Properties) {
+    if buffer.snapshot().len_bytes() > 0 || buffer.is_locked() {
+        return;
+    }
+    match rules.end_of_line.as_deref() {
+        Some("lf") => buffer.set_line_ending(LineEnding::Lf),
+        Some("crlf") => buffer.set_line_ending(LineEnding::Crlf),
+        _ => {}
+    }
+    // An empty file with a byte order mark has said what it is.
+    if buffer.encoding() == Encoding::Utf8
+        && let Some(encoding) = rules.charset.as_deref().and_then(Encoding::from_name)
+    {
+        buffer.set_encoding(encoding);
     }
 }
 
