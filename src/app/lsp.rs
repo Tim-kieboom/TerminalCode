@@ -50,6 +50,8 @@ pub(super) struct Lsp {
     pub(super) referencing: super::references::Referencing,
     /// What "Go to Symbol" waits for.
     pub(super) symbolling: super::symbols::Symbolling,
+    /// What the box with the signature of the call waits for.
+    pub(super) signaturing: super::signature::Signaturing,
     /// What a rename of a symbol waits for.
     pub(super) renaming: super::rename::Renaming,
     /// What the code actions wait for.
@@ -81,6 +83,7 @@ impl Default for Lsp {
             defining: super::definition::Defining::default(),
             referencing: super::references::Referencing::default(),
             symbolling: super::symbols::Symbolling::default(),
+            signaturing: super::signature::Signaturing::default(),
             renaming: super::rename::Renaming::default(),
             acting: super::code_actions::Acting::default(),
             lightbulb: super::lightbulb::Lightbulb::default(),
@@ -165,6 +168,7 @@ impl App {
         }
         self.completion_answer();
         self.hover_answer();
+        self.signature_answer();
         self.definition_answer();
         self.references_answer();
         self.symbols_answer();

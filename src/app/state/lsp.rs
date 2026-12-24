@@ -3,6 +3,7 @@
 use super::AppState;
 use crate::components::completion_box::CompletionBox;
 use crate::components::hover_box::HoverBox;
+use crate::components::signature_box::SignatureBox;
 
 impl AppState {
     pub(crate) fn lsp_status(&self) -> Option<&str> {
@@ -83,6 +84,14 @@ impl AppState {
 
     pub(crate) fn set_hover_box(&mut self, hover_box: Option<HoverBox>) {
         self.hover_box = hover_box;
+    }
+
+    pub(crate) fn signature_box(&self) -> Option<&SignatureBox> {
+        self.signature_box.as_ref()
+    }
+
+    pub(crate) fn set_signature_box(&mut self, signature_box: Option<SignatureBox>) {
+        self.signature_box = signature_box;
     }
 
     pub(crate) fn debug_hover(&self) -> Option<&crate::components::debug::DebugHoverBox> {

@@ -162,6 +162,11 @@ impl App {
             return;
         }
 
+        // `esc` takes the signature of a call away.
+        if self.handle_signature_key(key) {
+            return;
+        }
+
         // `esc` in the pane of a plugin that is fetching, pulling or pushing stops that.
         if key.code == KeyCode::Esc
             && key.kind == KeyEventKind::Press
@@ -340,6 +345,7 @@ impl App {
             Action::PreviousDiagnostic => self.step_diagnostic(false),
             Action::ShowDiagnostics => self.show_diagnostics(),
             Action::ShowHover => self.show_hover(),
+            Action::ShowSignatureHelp => self.show_signature_help(),
             Action::JumpBack => self.jump_back(),
             Action::JumpForward => self.jump_forward(),
             Action::GoToMatchingBracket => self.go_to_matching_bracket(),

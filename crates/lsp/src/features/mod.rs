@@ -10,5 +10,6 @@ pub(super) mod formatting;
 pub(super) mod hover;
 pub(super) mod references;
 pub(super) mod rename;
+pub(super) mod signature;
 pub(super) mod snippet;
 pub(super) mod symbols;

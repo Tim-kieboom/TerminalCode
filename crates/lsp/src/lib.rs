@@ -37,6 +37,10 @@ pub use rename::{
     parse_prepare, parse_workspace_edit,
 };
 pub use server_log::LogSink;
+pub use signature::{
+    Cause as SignatureCause, PendingSignature, Provider as SignatureProvider, Signature,
+    parse_signature_help,
+};
 pub use supervisor::{Effect, Notice, Supervisor};
 pub use symbols::{
     PendingSymbols, Symbol, kind_label, parse_document_symbols, parse_workspace_symbols,
@@ -55,7 +59,7 @@ mod tests;
 // keep working from inside the client.
 use features::{
     code_action, completion, completion_state, definition, diagnostics, docs, formatting, hover,
-    references, rename, snippet, symbols,
+    references, rename, signature, snippet, symbols,
 };
 pub use protocol::uri;
 use protocol::{connection, error, framing, handshake, message, position, replies};

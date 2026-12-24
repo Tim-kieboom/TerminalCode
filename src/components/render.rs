@@ -91,6 +91,15 @@ pub fn prepare_and_render(frame: &mut Frame, state: &mut AppState) {
         suggestions.render(frame, state.theme(), cursor);
     }
 
+    // The signature of the call the cursor is in, above the cursor.
+    if matches!(state.popup(), Popup::None)
+        && state.focus() == Focus::Editor
+        && let Some(signature) = state.signature_box()
+        && let Some(cursor) = state.editor().cursor_cell()
+    {
+        signature.render(frame, state.theme(), cursor);
+    }
+
     // What the server says about the thing under the pointer, over everything but a popup.
     if matches!(state.popup(), Popup::None)
         && let Some(hover) = state.hover_box()

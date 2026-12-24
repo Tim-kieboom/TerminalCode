@@ -13,6 +13,7 @@ pub mod notifications;
 pub mod popups;
 mod render;
 pub mod scroll_text;
+pub mod signature_box;
 pub mod status_view;
 pub mod terminal;
 pub(crate) mod text;

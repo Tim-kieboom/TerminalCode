@@ -73,6 +73,8 @@ pub(crate) enum Action {
     ShowDiagnostics,
     /// Shows what the language server says about the word at the cursor in a box.
     ShowHover,
+    /// Shows the signature of the call the cursor is in, with the parameter being typed marked.
+    ShowSignatureHelp,
     /// Goes back to the place the last jump left (the jump list).
     JumpBack,
     /// Goes forward again after going back.
@@ -521,6 +523,7 @@ impl Action {
             Self::PreviousDiagnostic => "Diagnostics: Previous",
             Self::ShowDiagnostics => "Diagnostics: Show at Cursor",
             Self::ShowHover => "Hover: Show Documentation at Cursor",
+            Self::ShowSignatureHelp => "Signature Help: Show Parameters of the Call",
             Self::JumpBack => "Navigate: Back",
             Self::JumpForward => "Navigate: Forward",
             Self::GoToMatchingBracket => "Navigate: Go to Matching Bracket",
@@ -699,6 +702,7 @@ impl Action {
             Self::PreviousDiagnostic,
             Self::ShowDiagnostics,
             Self::ShowHover,
+            Self::ShowSignatureHelp,
             Self::JumpBack,
             Self::JumpForward,
             Self::GoToMatchingBracket,

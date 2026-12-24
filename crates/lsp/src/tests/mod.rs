@@ -19,6 +19,7 @@ mod progress_tests;
 mod references_tests;
 mod rename_tests;
 mod replies_tests;
+mod signature_tests;
 mod snippet_tests;
 mod supervisor_tests;
 mod symbols_tests;

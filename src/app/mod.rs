@@ -64,6 +64,7 @@ mod references;
 mod rename;
 pub(crate) mod run;
 mod run_picker;
+mod signature;
 mod symbols;
 mod watches;
 #[cfg(test)]
@@ -75,6 +76,8 @@ pub(crate) use formatting::whole_lines_for_tests;
 #[cfg(test)]
 pub(crate) use open::expand_path;
 pub(crate) use plugin_files::ActiveFile;
+#[cfg(test)]
+pub(crate) use signature::enclosing_call;
 mod copy_path;
 mod file_clipboard;
 mod file_index;
@@ -296,6 +299,7 @@ impl App {
                 // What was typed since the last frame is one message to the servers.
                 self.lsp_sync();
                 self.completion_step();
+                self.signature_step();
                 self.hover_step();
                 self.hover_forget_stale();
                 self.definition_forget_stale();

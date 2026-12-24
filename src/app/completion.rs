@@ -68,6 +68,7 @@ impl App {
     /// A key typed text: the next frame looks at whether a word is being typed.
     pub(super) fn note_typed(&mut self) {
         self.lsp.completion.typed = true;
+        self.signature_typed();
     }
 
     /// What the loop does before each frame, after the servers were told about

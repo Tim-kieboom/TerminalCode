@@ -42,6 +42,7 @@ pub(super) fn completing(sent: Sender<Message>, answer: Answer) -> Option<Script
                         || method == "textDocument/definition"
                         || method == "textDocument/references"
                         || method == "textDocument/documentSymbol"
+                        || method == "textDocument/signatureHelp"
                         || method == "workspace/symbol"
                         || method == "textDocument/prepareRename"
                         || method == "textDocument/rename"

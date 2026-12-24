@@ -24,6 +24,7 @@ use crate::components::popups::quit_prompt::QuitPrompt;
 use crate::components::popups::root_prompt::RootPrompt;
 use crate::components::popups::search::Search;
 use crate::components::popups::symbol_picker::SymbolPicker;
+use crate::components::signature_box::SignatureBox;
 use crate::components::status_view::StatusBar;
 use crate::components::terminal::TerminalPane;
 use crate::components::workspace::Workspace;
@@ -135,6 +136,8 @@ pub(crate) struct AppState {
     completion_box: Option<CompletionBox>,
     /// What a language server says about the thing under the pointer or the cursor.
     hover_box: Option<HoverBox>,
+    /// The signature of the call the cursor is in.
+    signature_box: Option<SignatureBox>,
     /// What the debugger says about the expression under the pointer or the cursor.
     debug_hover: Option<crate::components::debug::DebugHoverBox>,
     /// The controls of the debugger over the editor.

@@ -340,6 +340,29 @@ impl Manager {
 }
 
 impl Manager {
+    /// What the server `key` says about signature help; `None` when it is not running or
+    /// offers none.
+    pub fn signature_provider(&self, key: &ServerKey) -> Option<crate::SignatureProvider> {
+        let session = self.sessions.get(key)?;
+        crate::signature::Provider::from_capabilities(&session.server.capabilities)
+    }
+
+    /// Asks the server `key` for the signature of the call at `position` of `uri`. `None` when
+    /// it is not running or the request could not be sent.
+    pub fn request_signature_help(
+        &self,
+        key: &ServerKey,
+        uri: &str,
+        position: crate::position::LspPosition,
+        cause: crate::SignatureCause,
+        open: bool,
+    ) -> Option<crate::PendingSignature> {
+        let session = self.sessions.get(key)?;
+        crate::signature::request(&session.connection, uri, position, cause, open).ok()
+    }
+}
+
+impl Manager {
     /// Whether the server `key` runs and answers definition requests.
     pub fn offers_definition(&self, key: &ServerKey) -> bool {
         self.sessions

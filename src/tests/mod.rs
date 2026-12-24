@@ -89,6 +89,7 @@ mod saved_state_tests;
 mod search_tests;
 mod session_tests;
 mod settings_tests;
+mod signature_tests;
 mod stale_view_tests;
 mod startup_tests;
 mod state_tests;

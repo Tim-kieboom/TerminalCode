@@ -42,6 +42,16 @@ pub fn client_capabilities() -> Value {
                 "dynamicRegistration": false,
                 "contentFormat": ["markdown", "plaintext"],
             },
+            "signatureHelp": {
+                "dynamicRegistration": false,
+                "signatureInformation": {
+                    "documentationFormat": ["markdown", "plaintext"],
+                    // The parameters are found in the label by their offsets, which are
+                    // given in UTF-16 units like the positions.
+                    "parameterInformation": { "labelOffsetSupport": true },
+                    "activeParameterSupport": true,
+                },
+            },
             "definition": {
                 "dynamicRegistration": false,
                 // The range of the name comes with the place, not only the whole item.
