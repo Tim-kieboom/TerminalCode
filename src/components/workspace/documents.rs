@@ -320,6 +320,9 @@ impl Workspace {
             if tab.excerpt.is_none() {
                 tab.view.set_display(display.clone());
             }
+            if let Some(diff) = tab.diff.as_deref_mut() {
+                diff.set_display(display.clone());
+            }
         }
         self.display = display;
     }
@@ -349,7 +352,7 @@ impl Workspace {
 /// Gives a file that has nothing in it yet (a new one, or an empty one) the line ending and the
 /// encoding the project's `.editorconfig` names. A file with text keeps its own: nothing is
 /// converted without being asked. `end_of_line = cr` is ignored, there is no such ending here.
-fn format_new_file(buffer: &mut Buffer, rules: &crate::editorconfig::Properties) {
+pub(super) fn format_new_file(buffer: &mut Buffer, rules: &crate::editorconfig::Properties) {
     if buffer.snapshot().len_bytes() > 0 || buffer.is_locked() {
         return;
     }
@@ -367,7 +370,7 @@ fn format_new_file(buffer: &mut Buffer, rules: &crate::editorconfig::Properties)
 }
 
 /// What the `.editorconfig` files say about the file of `buffer`; nothing for a text with no file.
-fn rules_of(buffer: &Buffer) -> crate::editorconfig::Properties {
+pub(super) fn rules_of(buffer: &Buffer) -> crate::editorconfig::Properties {
     buffer
         .path()
         .map(crate::editorconfig::Properties::for_file)

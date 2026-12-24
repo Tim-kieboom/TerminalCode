@@ -71,7 +71,7 @@ fn with_no_room_above_the_box_goes_below_the_cursor() {
     let found = shown(signature("fn f()", None, "one"));
 
     let (area, ..) = found
-        .layout(Rect::new(0, 0, 60, 20), Position::new(10, 0))
+        .layout(Rect::new(0, 0, 60, 20), Position::new(10, 0), None)
         .unwrap();
 
     assert_eq!(area.y, 1);
@@ -82,4 +82,37 @@ fn a_screen_too_small_for_the_box_draws_nothing() {
     let found = shown(signature("fn f()", None, ""));
 
     assert!(found.drawn_rows(60, 2, Position::new(10, 1)).is_empty());
+}
+
+#[test]
+fn a_box_that_fits_on_neither_side_is_cut_around_the_active_parameter() {
+    let label = "f(aaaaaaaaaaaaaaa, bbbbbbbbbbbbbbb, ccccccccccccccc, dddddddddddddd)";
+    let start = label.find('d').unwrap();
+    let found = shown(signature(label, Some(start..start + 14), ""));
+    let screen = Rect::new(0, 0, 20, 8);
+
+    let (area, rows, _) = found.layout(screen, Position::new(0, 4), None).unwrap();
+
+    assert!(
+        area.bottom() <= screen.bottom() && area.bottom() <= 4,
+        "{area:?}"
+    );
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().flatten().any(|(_, active)| *active), "{rows:?}");
+}
+
+#[test]
+fn the_side_of_the_suggestions_is_left_to_them() {
+    let found = shown(signature("fn f()", None, ""));
+    let screen = Rect::new(0, 0, 60, 20);
+    let list = |y| Rect::new(0, y, 30, 5);
+
+    // No room above and the list below: nothing is drawn.
+    let none = found.layout(screen, Position::new(10, 0), Some(list(1)));
+    let (area, ..) = found
+        .layout(screen, Position::new(10, 10), Some(list(5)))
+        .unwrap();
+
+    assert!(none.is_none());
+    assert_eq!(area.y, 11);
 }

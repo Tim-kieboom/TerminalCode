@@ -83,12 +83,13 @@ pub fn prepare_and_render(frame: &mut Frame, state: &mut AppState) {
     }
 
     // The suggestions sit by the cursor, and only while no popup covers the editor.
+    let mut suggested = None;
     if matches!(state.popup(), Popup::None)
         && state.focus() == Focus::Editor
         && let Some(suggestions) = state.completion_box()
         && let Some(cursor) = state.editor().cursor_cell()
     {
-        suggestions.render(frame, state.theme(), cursor);
+        suggested = suggestions.render(frame, state.theme(), cursor);
     }
 
     // The signature of the call the cursor is in, above the cursor.
@@ -97,7 +98,7 @@ pub fn prepare_and_render(frame: &mut Frame, state: &mut AppState) {
         && let Some(signature) = state.signature_box()
         && let Some(cursor) = state.editor().cursor_cell()
     {
-        signature.render(frame, state.theme(), cursor);
+        signature.render(frame, state.theme(), cursor, suggested);
     }
 
     // What the server says about the thing under the pointer, over everything but a popup.

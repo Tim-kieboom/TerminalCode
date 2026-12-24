@@ -282,3 +282,28 @@ fn the_cursor_stays_in_view_when_filler_rows_take_the_room() {
     let (left, right) = row_with_old(&rows, "line 35");
     assert!(right.contains("line 35"), "{left}|{right}");
 }
+
+#[test]
+fn the_old_side_follows_the_view_settings() {
+    use crate::components::editor::display::{DisplayOptions, LineNumbers};
+    let without_numbers = DisplayOptions {
+        line_numbers: LineNumbers::Off,
+        ..DisplayOptions::default()
+    };
+
+    // Set while the tab is open, and before it is made.
+    let mut open = diff_of("old\n", "new\n");
+    open.set_display(without_numbers.clone());
+    let mut later = Workspace::new(Editor::new(Buffer::from_text("new\n")));
+    later.set_display(without_numbers);
+    let document = later.active_document_id().unwrap();
+    later
+        .open_diff(document, "a.txt".into(), None, Some("old\n"))
+        .unwrap();
+
+    for workspace in [&mut open, &mut later] {
+        let rows = halves(workspace);
+        let old = rows.iter().find(|(left, _)| left.contains("old")).unwrap();
+        assert!(!old.0.contains('1'), "{rows:?}");
+    }
+}

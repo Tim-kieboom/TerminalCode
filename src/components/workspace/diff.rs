@@ -11,6 +11,7 @@ use ratatui::layout::Rect;
 use super::{Tab, Workspace};
 use crate::buffer::{Buffer, Position};
 use crate::components::editor::ViewState;
+use crate::components::editor::display::DisplayOptions;
 use crate::git::{Alignment, Side, hash_lines, line_hashes};
 use crate::ids::DocumentId;
 use crate::syntax::DocumentSyntax;
@@ -88,6 +89,11 @@ impl DiffTab {
         self.base_number += 1;
         self.head = head;
         self.syntax.start_over();
+    }
+
+    /// The marks, numbers and guides of the left side.
+    pub(super) fn set_display(&mut self, display: DisplayOptions) {
+        self.view.set_display(display);
     }
 
     pub(super) fn key(&self) -> u64 {
@@ -211,7 +217,9 @@ impl Workspace {
             .unwrap_or_default();
         let key = u64::from(self.take_id());
         let mut tab = self.new_tab(document, view);
-        tab.diff = Some(Box::new(DiffTab::new(key, relative, &name, head, base)));
+        let mut diff = DiffTab::new(key, relative, &name, head, base);
+        diff.view.set_display(self.display.clone());
+        tab.diff = Some(Box::new(diff));
         let pane = self.focused_pane_mut();
         pane.tabs.push(tab);
         pane.active = pane.tabs.len() - 1;

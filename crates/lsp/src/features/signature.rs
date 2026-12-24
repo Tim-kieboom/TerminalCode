@@ -160,9 +160,16 @@ pub fn parse_signature_help(result: &Value) -> Result<Option<Signature>, LspErro
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    // A label given as text is looked for after the parameter before it, the first one after
+    // the `(`: the same text can be part of the name or of an earlier parameter.
+    let mut from = label.find('(').map_or(0, |open| open + 1);
     let ranges: Vec<Range<usize>> = parameters
         .iter()
-        .map(|parameter| parameter_range(&label, parameter.get("label")))
+        .map(|parameter| {
+            let range = parameter_range(&label, from, parameter.get("label"))?;
+            from = range.end;
+            Some(range)
+        })
         .collect::<Option<_>>()
         .unwrap_or_default();
     // The signature's own number wins over the answer's; no number at all is the first one.
@@ -189,12 +196,16 @@ fn unexpected(detail: &str) -> LspError {
     }
 }
 
-/// Where a parameter is in the label: its label is the text itself (found in the label) or
-/// `[start, end]` in UTF-16 units of the label.
-fn parameter_range(label: &str, parameter: Option<&Value>) -> Option<Range<usize>> {
+/// Where a parameter is in the label: its label is the text itself (looked for from the byte
+/// `from`, then anywhere) or `[start, end]` in UTF-16 units of the label.
+fn parameter_range(label: &str, from: usize, parameter: Option<&Value>) -> Option<Range<usize>> {
     match parameter? {
         Value::String(text) => {
-            let start = label.find(text.as_str())?;
+            let after = label.get(from..).and_then(|rest| rest.find(text.as_str()));
+            let start = match after {
+                Some(found) => from + found,
+                None => label.find(text.as_str())?,
+            };
             Some(start..start + text.len())
         }
         Value::Array(bounds) => {

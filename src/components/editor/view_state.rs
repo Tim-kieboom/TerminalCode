@@ -298,8 +298,13 @@ impl ViewState {
         let lines = buffer.len_lines();
         let (gutter, text) = (self.gutter?, self.text_area?);
         let marker = gutter.right().checked_sub(1)?;
+        // With no line numbers the gutter is the column of the marks alone.
+        let narrowest = match self.display.line_numbers {
+            super::display::LineNumbers::Off => 1,
+            _ => 2,
+        };
         let on_marker =
-            gutter.width >= 2 && column == marker && row >= text.y && row < text.bottom();
+            gutter.width >= narrowest && column == marker && row >= text.y && row < text.bottom();
         let offset = usize::from(row.checked_sub(text.y)?);
         if self.is_wrapping() {
             // Only the first row of a line has a marker.

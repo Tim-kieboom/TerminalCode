@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use super::documents::{format_new_file, rules_of};
 use super::{Workspace, canonical};
 use crate::buffer::{Buffer, Position};
 use crate::persist::recovery::Recovery;
@@ -86,6 +87,9 @@ impl Workspace {
                 self.show_document(document);
             }
             None => {
+                // A new file takes the project's format while it is still empty.
+                let rules = rules_of(&on_disk);
+                format_new_file(&mut on_disk, &rules);
                 if on_disk.replace_all(&item.text).is_err() {
                     return false;
                 }

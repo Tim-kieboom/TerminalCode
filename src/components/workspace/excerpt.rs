@@ -440,6 +440,8 @@ impl Workspace {
         snippets[first].loaded = Some(loaded);
 
         let mut tab = self.new_tab(document, view);
+        // Snippets keep the default marks and numbers, this first one like the others.
+        tab.view.set_display(Default::default());
         tab.excerpt = Some(Box::new(ExcerptTab {
             source,
             snippets,

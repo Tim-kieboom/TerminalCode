@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use super::documents::format_new_file;
 use super::{DocumentId, SaveHygiene, Workspace, canonical};
 use crate::buffer::{Buffer, DiskChange, Encoding, FileError, Selection, Selections};
 
@@ -133,7 +134,11 @@ impl Workspace {
         };
         match encoding {
             Some(encoding) => doc.buffer.reload_as(encoding)?,
-            None => doc.buffer.reload()?,
+            None => {
+                doc.buffer.reload()?;
+                // A file that is still empty stays in the project's format.
+                format_new_file(&mut doc.buffer, &doc.rules);
+            }
         }
         doc.reloads += 1;
         doc.warned = None;

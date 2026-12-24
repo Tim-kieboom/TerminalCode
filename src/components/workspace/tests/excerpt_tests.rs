@@ -766,3 +766,25 @@ fn the_list_is_looked_at_every_so_often_and_only_for_a_while_after_a_save() {
         "too long ago"
     );
 }
+
+#[test]
+fn no_snippet_takes_the_view_settings_not_even_the_first() {
+    use crate::components::editor::display::{DisplayOptions, LineNumbers};
+    let dir = folder();
+    let mut workspace = Workspace::new(Editor::default());
+    workspace.set_display(DisplayOptions {
+        line_numbers: LineNumbers::Off,
+        ..DisplayOptions::default()
+    });
+    workspace
+        .open_excerpt(
+            ExcerptSource::Demo,
+            vec![item(&dir, "a.txt", 0, 1), item(&dir, "b.txt", 0, 1)],
+        )
+        .unwrap();
+
+    let rows = draw(&mut workspace, 12);
+
+    let first = rows.iter().find(|row| row.contains("a0")).unwrap();
+    assert!(first.contains('1'), "{rows:?}");
+}

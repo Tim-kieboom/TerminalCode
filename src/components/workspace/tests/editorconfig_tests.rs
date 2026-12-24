@@ -256,3 +256,33 @@ fn latin1_is_written_as_single_bytes_and_cr_is_ignored() {
     );
     assert_eq!(typed_and_saved(&path, "é"), b"\xE9");
 }
+
+#[test]
+fn a_recovered_new_file_is_still_written_in_the_charset_of_the_project() {
+    let (dir, _) = project("[*]\ncharset = utf-16le\n", "a.txt", "");
+    let path = dir.path().join("new.txt");
+    let mut workspace = Workspace::new(Editor::default());
+
+    let item = crate::persist::recovery::Recovery::new(dir.path(), Some(&path), "a".to_owned());
+    workspace.open_recovered(&item);
+    workspace.save_active().unwrap();
+
+    assert_eq!(fs::read(&path).unwrap(), b"\xFF\xFEa\0");
+}
+
+#[test]
+fn an_empty_file_that_is_reloaded_keeps_the_format_of_the_project() {
+    let (dir, _) = project(
+        "[*]\nend_of_line = crlf\ncharset = utf-8-bom\n",
+        "a.txt",
+        "",
+    );
+    let path = dir.path().join("new.txt");
+    let mut workspace = Workspace::new(Editor::default());
+    workspace.open_buffer(crate::buffer::Buffer::open_or_new(&path).unwrap());
+
+    fs::write(&path, "").unwrap();
+    workspace.check_disk(std::slice::from_ref(&path));
+
+    assert_eq!(workspace.active_format_label().unwrap(), "UTF-8 BOM  CRLF");
+}

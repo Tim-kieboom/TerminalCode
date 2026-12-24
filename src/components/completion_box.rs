@@ -165,10 +165,15 @@ impl CompletionBox {
 
     /// Draws the box under the word (above it when there is no room), with the
     /// cursor at `cursor` on the screen. The row of the highlighted item is
-    /// marked.
-    pub(crate) fn render(&self, frame: &mut Frame, theme: &Theme, cursor: Position) {
+    /// marked. Where the list was drawn is returned, when it was.
+    pub(crate) fn render(
+        &self,
+        frame: &mut Frame,
+        theme: &Theme,
+        cursor: Position,
+    ) -> Option<Rect> {
         if self.completion.is_empty() {
-            return;
+            return None;
         }
         let screen = frame.area();
         let columns = self
@@ -252,6 +257,7 @@ impl CompletionBox {
             }
             render_docs(frame, theme, docs, area, cursor, &self.docs_scroll);
         }
+        Some(area)
     }
 }
 

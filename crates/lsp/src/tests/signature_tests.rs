@@ -227,3 +227,23 @@ fn the_request_says_why_it_was_asked_and_the_answer_comes_back_read() {
     assert_eq!(answer.unwrap().unwrap().label, "f(a, b)");
     rig.server.finish();
 }
+
+#[test]
+fn a_parameter_given_as_text_is_looked_for_after_the_one_before_it() {
+    let marked = |label: &str, active: usize| {
+        let found = signature(json!({
+            "signatures": [{
+                "label": label,
+                "parameters": [{ "label": "a" }, { "label": "b" }],
+            }],
+            "activeParameter": active,
+        }))
+        .unwrap();
+        found.active_range().unwrap()
+    };
+
+    // Not the `a` of `max`, nor the `b` that ends `ab`.
+    assert_eq!(marked("max(a, b)", 0), 4..5);
+    assert_eq!(marked("max(a, b)", 1), 7..8);
+    assert_eq!(marked("f(a, ab, b)", 1), 6..7);
+}

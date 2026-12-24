@@ -182,3 +182,14 @@ fn a_value_that_is_not_one_of_the_choices_is_refused() {
         assert!(Settings::parse(source).is_err(), "{source}");
     }
 }
+
+#[test]
+fn the_column_of_the_marks_can_be_clicked_without_numbers() {
+    let mut state = state_with("a\nb", numbers(LineNumbers::Off));
+    draw(&mut state);
+
+    // The pane's border is column 0; the first line of the text is on row 2.
+    let found = state.workspace().gutter_marker_at(1, 2);
+
+    assert_eq!(found.map(|(_, line)| line), Some(0));
+}

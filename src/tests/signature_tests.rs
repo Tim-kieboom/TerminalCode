@@ -351,3 +351,21 @@ fn real_rust_analyzer_gives_the_signature_with_the_second_parameter_marked() {
     assert!(label.contains("fn helper(a: u32, b: &str)"), "{label}");
     assert_eq!(marked, "b: &str");
 }
+
+#[test]
+fn a_closed_block_or_struct_in_an_earlier_argument_is_skipped() {
+    assert_eq!(call_at("f(|x| { a; }, ^"), Some(1));
+    assert_eq!(call_at("f(P { x: 1 }, ^"), Some(1));
+    assert_eq!(call_at("f(|| { g(); { h } }, ^"), Some(1));
+    assert_eq!(call_at("fn f() { if x { } g^"), None);
+}
+
+#[test]
+fn a_trigger_typed_while_the_answer_is_awaited_asks_again() {
+    let mut rig = rig();
+
+    // No answer is taken between the two brackets.
+    rig.type_in_call("((");
+
+    assert_eq!(rig.signature_requests().len(), 2);
+}

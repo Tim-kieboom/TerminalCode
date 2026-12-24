@@ -51,9 +51,15 @@ impl SignatureBox {
     }
 
     /// Where the box goes and what it says, for a cursor at `cursor` on `screen`: above the
-    /// cursor's line, below it when the signature does not fit above; the documentation only as
-    /// far as it fits.
-    fn layout(&self, screen: Rect, cursor: Position) -> Option<(Rect, Vec<Vec<Run>>, Vec<String>)> {
+    /// cursor's line, below it when the signature does not fit above; the side of `avoid` (the
+    /// list of suggestions) is left alone. A signature that fits on neither side is cut to the
+    /// rows around the active parameter; the documentation shows only as far as it fits.
+    fn layout(
+        &self,
+        screen: Rect,
+        cursor: Position,
+        avoid: Option<Rect>,
+    ) -> Option<(Rect, Vec<Vec<Run>>, Vec<String>)> {
         let signature = &self.signature;
         let longest = signature
             .label
@@ -70,18 +76,28 @@ impl SignatureBox {
         if text_width == 0 {
             return None;
         }
-        let rows = label_rows(&signature.label, signature.active_range(), text_width);
+        let mut rows = label_rows(&signature.label, signature.active_range(), text_width);
         let docs = wrap_text(&signature.documentation, text_width);
 
-        let above = usize::from(cursor.y.saturating_sub(screen.y));
-        let below = usize::from(screen.bottom().saturating_sub(cursor.y + 1));
+        let mut above = usize::from(cursor.y.saturating_sub(screen.y));
+        let mut below = usize::from(screen.bottom().saturating_sub(cursor.y + 1));
+        match avoid {
+            Some(list) if list.y > cursor.y => below = 0,
+            Some(_) => above = 0,
+            None => {}
+        }
         // The border takes two rows; a rule and the documentation come after the signature.
-        let room_for = |room: usize| room.saturating_sub(2 + rows.len());
-        let (at_top, room) = match above >= rows.len() + 2 {
-            true => (true, above),
-            false => (false, below),
+        let needed = rows.len() + 2;
+        let (at_top, room) = match (above >= needed, below >= needed) {
+            (true, _) => (true, above),
+            (false, true) => (false, below),
+            (false, false) if above >= below => (true, above),
+            (false, false) => (false, below),
         };
-        let spare = room_for(room);
+        if room < needed {
+            keep_active(&mut rows, room.checked_sub(2).filter(|&n| n > 0)?);
+        }
+        let spare = room.saturating_sub(2 + rows.len());
         let doc_rows = match spare {
             0 | 1 => 0,
             n => docs.len().min(MOST_DOC_LINES).min(n - 1),
@@ -97,9 +113,6 @@ impl SignatureBox {
 
         let body = rows.len() + if doc_rows > 0 { 1 + doc_rows } else { 0 };
         let height = u16::try_from(body + 2).ok()?;
-        if height > screen.height {
-            return None;
-        }
         let y = match at_top {
             true => cursor.y.saturating_sub(height),
             false => cursor.y + 1,
@@ -125,7 +138,7 @@ impl SignatureBox {
     #[cfg(test)]
     pub(crate) fn drawn_rows(&self, width: u16, height: u16, cursor: Position) -> Vec<String> {
         let screen = Rect::new(0, 0, width, height);
-        let Some((_, rows, docs)) = self.layout(screen, cursor) else {
+        let Some((_, rows, docs)) = self.layout(screen, cursor, None) else {
             return Vec::new();
         };
         rows.into_iter()
@@ -134,10 +147,16 @@ impl SignatureBox {
             .collect()
     }
 
-    /// Draws the box by the cursor.
-    pub(crate) fn render(&self, frame: &mut Frame, theme: &Theme, cursor: Position) {
+    /// Draws the box by the cursor, clear of `avoid`.
+    pub(crate) fn render(
+        &self,
+        frame: &mut Frame,
+        theme: &Theme,
+        cursor: Position,
+        avoid: Option<Rect>,
+    ) {
         let screen = frame.area();
-        let Some((area, rows, docs)) = self.layout(screen, cursor) else {
+        let Some((area, rows, docs)) = self.layout(screen, cursor, avoid) else {
             return;
         };
         let signature = &self.signature;
@@ -180,6 +199,17 @@ impl SignatureBox {
         }
         frame.render_widget(Paragraph::new(lines).style(theme.style("hover.text")), body);
     }
+}
+
+/// Cuts `rows` to `most` of them: the first ones, unless the active parameter is further
+/// down, then those that end with it (or start with it, when it is longer than that).
+fn keep_active(rows: &mut Vec<Vec<Run>>, most: usize) {
+    let active = |row: &Vec<Run>| row.iter().any(|(_, active)| *active);
+    let first = rows.iter().position(active).unwrap_or(0);
+    let last = rows.iter().rposition(active).unwrap_or(0);
+    let start = (last + 1).saturating_sub(most).min(first);
+    rows.drain(..start);
+    rows.truncate(most);
 }
 
 /// The label broken into rows of at most `width` columns, in runs that say which part is the

@@ -23,7 +23,9 @@ fn drawn_rows(completion_box: &CompletionBox) -> Vec<(String, bool)> {
     let mut terminal = Terminal::new(TestBackend::new(40, 20)).unwrap();
     let theme = Theme::default();
     terminal
-        .draw(|frame| completion_box.render(frame, &theme, Position::new(5, 2)))
+        .draw(|frame| {
+            completion_box.render(frame, &theme, Position::new(5, 2));
+        })
         .unwrap();
     let buffer = terminal.backend().buffer();
     let area = buffer.area;

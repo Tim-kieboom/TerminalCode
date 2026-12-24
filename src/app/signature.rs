@@ -97,15 +97,17 @@ impl App {
                     cursor,
                 });
                 let changed = seen.is_some() && seen != self.lsp.signaturing.asked;
-                (changed && self.lsp.signaturing.pending.is_none())
+                // A trigger does not wait for the answer in flight: that one may be about
+                // another call.
+                let waiting = self.lsp.signaturing.pending.is_some();
+                changed
                     .then(|| self.cause_of(&text, cursor, typed))
+                    .filter(|cause| !waiting || matches!(cause, SignatureCause::Typed(_)))
             }
             None => {
                 let character = typed.then(|| char_before(&text, cursor)).flatten();
                 let wanted = character.filter(|&c| self.signature_triggers_on(document, c));
-                wanted
-                    .filter(|_| self.lsp.signaturing.pending.is_none())
-                    .map(SignatureCause::Typed)
+                wanted.map(SignatureCause::Typed)
             }
         };
         if let Some(cause) = cause {
@@ -295,14 +297,26 @@ fn char_before(text: &Rope, cursor: usize) -> Option<char> {
 
 /// The byte of the `(` of the call that holds `cursor`: the nearest one before it that is not
 /// closed. A `{` or a `;` before it that is not closed means the cursor is in a block, not in
-/// the arguments. Strings and comments are not told apart, which can only make the box stay
+/// the arguments; what is inside a closed pair of braces (a closure's body, a struct literal)
+/// is skipped. Strings and comments are not told apart, which can only make the box stay
 /// where it was not wanted, never ask about the wrong call.
 pub(crate) fn enclosing_call(text: &Rope, cursor: usize) -> Option<usize> {
     let end = text.byte_to_char(cursor.min(text.len_bytes()));
     let mut closed = 0usize;
     let mut brackets = 0usize;
+    let mut braces = 0usize;
     for at in (end.saturating_sub(MOST_CHARS_BACK)..end).rev() {
-        match text.get_char(at)? {
+        let character = text.get_char(at)?;
+        if braces > 0 {
+            match character {
+                '}' => braces += 1,
+                '{' => braces -= 1,
+                _ => {}
+            }
+            continue;
+        }
+        match character {
+            '}' => braces += 1,
             ')' => closed += 1,
             ']' => brackets += 1,
             '[' => brackets = brackets.saturating_sub(1),
