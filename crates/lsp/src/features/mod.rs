@@ -7,6 +7,7 @@ pub(super) mod definition;
 pub(super) mod diagnostics;
 pub(super) mod docs;
 pub(super) mod formatting;
+pub(super) mod highlight;
 pub(super) mod hover;
 pub(super) mod references;
 pub(super) mod rename;

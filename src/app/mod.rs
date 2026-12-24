@@ -48,6 +48,7 @@ mod git_commit;
 mod git_diff;
 mod hover;
 mod lightbulb;
+pub(crate) mod occurrences;
 mod open;
 mod opener;
 mod plugin_debug;
@@ -308,6 +309,7 @@ impl App {
                 self.rename_forget_stale();
                 self.code_actions_forget_stale();
                 self.lightbulb_watch();
+                self.occurrences_watch();
                 self.formatting_step();
                 self.run_step();
                 self.debug_forget_stale();
@@ -332,6 +334,7 @@ impl App {
             let git_deadline = self.git_deadline().map(Instant::from_std);
             let symbols_deadline = self.symbols_deadline().map(Instant::from_std);
             let lightbulb_deadline = self.lightbulb_deadline().map(Instant::from_std);
+            let occurrences_deadline = self.occurrences_deadline().map(Instant::from_std);
 
             tokio::select! {
                 biased;
@@ -361,6 +364,8 @@ impl App {
                 if symbols_deadline.is_some() => self.symbols_due(),
                 _ = sleep_until(lightbulb_deadline.unwrap_or_else(Instant::now)),
                 if lightbulb_deadline.is_some() => self.lightbulb_due(),
+                _ = sleep_until(occurrences_deadline.unwrap_or_else(Instant::now)),
+                if occurrences_deadline.is_some() => self.occurrences_due(),
                 _ = sleep_until(git_deadline.unwrap_or_else(Instant::now)),
                 if git_deadline.is_some() => self.git_due(),
             }

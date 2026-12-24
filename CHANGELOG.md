@@ -22,7 +22,7 @@ A summary of 0.1.0 to 0.30.0, which is the editor 1.0.0 is made from.
 - **An editor in the terminal:** tabs and panes, a file explorer with git colors and ignored files dimmed, a menu bar, the
   command palette, a file finder, project search, find and replace, several cursors, soft wrap, matching brackets and
   auto-closed pairs, jump list, session restore and recovery of unsaved text when the terminal window is closed.
-- **Language servers:** diagnostics, completion, hover, go to definition, find references, go to symbol in a file and in the project, signature help, code actions, rename, format on save, and the
+- **Language servers:** diagnostics, completion, hover, go to definition, find references, go to symbol in a file and in the project, signature help, highlighting of every use of the name at the cursor, code actions, rename, format on save, and the
   server's log and restart commands. Rust works out of the box; others are set up in `settings.json`.
 - **Plugins:** WebAssembly modules with a plugin API that only grows, consent per capability, a plugin manager with an
   official index and extra sources, language bundles, grammars and debug adapters as plugins. The Git pane (stage,

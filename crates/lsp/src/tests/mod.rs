@@ -9,6 +9,7 @@ mod docs_tests;
 mod formatting_tests;
 mod framing_tests;
 mod handshake_tests;
+mod highlight_tests;
 mod hover_tests;
 mod language_tests;
 mod launch_tests;

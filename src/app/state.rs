@@ -132,6 +132,8 @@ pub(crate) struct AppState {
     debug: crate::components::debug::model::DebugData,
     /// The line of a document that the server has code actions for, marked in the gutter.
     action_mark: Option<(crate::ids::DocumentId, usize)>,
+    /// The places the thing at the cursor is used, marked in the text.
+    occurrence_marks: Option<crate::app::occurrences::Marks>,
     /// The suggestions for the word being typed, while there are any.
     completion_box: Option<CompletionBox>,
     /// What a language server says about the thing under the pointer or the cursor.

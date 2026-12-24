@@ -52,6 +52,7 @@ pub fn client_capabilities() -> Value {
                     "activeParameterSupport": true,
                 },
             },
+            "documentHighlight": { "dynamicRegistration": false },
             "definition": {
                 "dynamicRegistration": false,
                 // The range of the name comes with the place, not only the whole item.

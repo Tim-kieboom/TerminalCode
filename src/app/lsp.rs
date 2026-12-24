@@ -58,6 +58,8 @@ pub(super) struct Lsp {
     pub(super) acting: super::code_actions::Acting,
     /// The question about the cursor's line that puts a mark in the gutter.
     pub(super) lightbulb: super::lightbulb::Lightbulb,
+    /// The question about the word at the cursor, whose other places are marked.
+    pub(super) occurrences: super::occurrences::Occurrences,
     /// Saves and formats waiting for a language server.
     pub(super) formatting: super::formatting::Formatting,
     /// Files outside the project that a server pointed at (the source of the
@@ -87,6 +89,7 @@ impl Default for Lsp {
             renaming: super::rename::Renaming::default(),
             acting: super::code_actions::Acting::default(),
             lightbulb: super::lightbulb::Lightbulb::default(),
+            occurrences: super::occurrences::Occurrences::default(),
             formatting: super::formatting::Formatting::default(),
             borrowed: HashMap::new(),
             messages: std::collections::HashSet::new(),
@@ -175,6 +178,7 @@ impl App {
         self.rename_answer();
         self.code_actions_answer();
         self.lightbulb_answer();
+        self.occurrences_answer();
         self.answer_apply_edits();
         self.formatting_step();
         self.refresh_lsp_status();

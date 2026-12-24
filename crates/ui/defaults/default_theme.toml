@@ -263,6 +263,10 @@ modifiers = ["bold"]
 background = "@accent_bg"
 modifiers = ["bold"]
 
+# The other places the thing at the cursor is used
+["editor.occurrence"]
+background = "@accent_bg"
+
 ["editor.match"]
 text = "black"
 background = "@warning"

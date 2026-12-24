@@ -25,6 +25,7 @@ pub use diff::{ByteChange, change_between};
 pub use error::LspError;
 pub use formatting::{PendingFormat, parse_formatting};
 pub use handshake::{Server, initialize, shutdown};
+pub use highlight::{PendingHighlights, parse_highlights};
 pub use hover::{PendingHover, parse_hover};
 pub use language::language_id_of;
 pub use launch::{LaunchSpec, Launcher, ProcessLauncher, Session, StartError};
@@ -58,8 +59,8 @@ mod tests;
 // The files of each group are named from here, so `crate::hover` and the like
 // keep working from inside the client.
 use features::{
-    code_action, completion, completion_state, definition, diagnostics, docs, formatting, hover,
-    references, rename, signature, snippet, symbols,
+    code_action, completion, completion_state, definition, diagnostics, docs, formatting,
+    highlight, hover, references, rename, signature, snippet, symbols,
 };
 pub use protocol::uri;
 use protocol::{connection, error, framing, handshake, message, position, replies};

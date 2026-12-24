@@ -70,6 +70,26 @@ impl AppState {
         self.action_mark = mark;
     }
 
+    /// The places marked in `document`, when they are about the text at `version`.
+    pub(crate) fn occurrences_in(
+        &self,
+        document: crate::ids::DocumentId,
+        version: u64,
+    ) -> &[(crate::buffer::Position, crate::buffer::Position)] {
+        self.occurrence_marks
+            .as_ref()
+            .filter(|marks| marks.document == document && marks.version == version)
+            .map_or(&[], |marks| &marks.places)
+    }
+
+    pub(crate) fn occurrence_marks(&self) -> Option<&crate::app::occurrences::Marks> {
+        self.occurrence_marks.as_ref()
+    }
+
+    pub(crate) fn set_occurrence_marks(&mut self, marks: Option<crate::app::occurrences::Marks>) {
+        self.occurrence_marks = marks;
+    }
+
     pub(crate) fn action_mark(&self) -> Option<(crate::ids::DocumentId, usize)> {
         self.action_mark
     }

@@ -363,6 +363,27 @@ impl Manager {
 }
 
 impl Manager {
+    /// Whether the server `key` runs and says where a thing is used in its file.
+    pub fn offers_highlights(&self, key: &ServerKey) -> bool {
+        self.sessions
+            .get(key)
+            .is_some_and(|session| crate::highlight::offered(&session.server.capabilities))
+    }
+
+    /// Asks the server `key` where the thing at `position` of `uri` is used. `None` when it
+    /// is not running or the request could not be sent.
+    pub fn request_highlights(
+        &self,
+        key: &ServerKey,
+        uri: &str,
+        position: crate::position::LspPosition,
+    ) -> Option<crate::PendingHighlights> {
+        let session = self.sessions.get(key)?;
+        crate::highlight::request(&session.connection, uri, position).ok()
+    }
+}
+
+impl Manager {
     /// Whether the server `key` runs and answers definition requests.
     pub fn offers_definition(&self, key: &ServerKey) -> bool {
         self.sessions

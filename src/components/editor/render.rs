@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use ratatui::Frame;
 use ratatui::layout::{Position as ScreenPosition, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
@@ -95,6 +95,8 @@ pub(crate) struct Content<'a> {
     pub(crate) git: &'a crate::git::Lines,
     /// The line the server has code actions for, which gets a mark in the gutter.
     pub(crate) action_line: Option<usize>,
+    /// Where the thing at the cursor is used, in the order of the text.
+    pub(crate) occurrences: &'a [(Position, Position)],
     /// The breakpoints of the document, which get a mark in the gutter.
     pub(crate) breakpoints: &'a [crate::breakpoints::Shown],
     /// The line the program is stopped on (in the debugger): an arrow and a colored line.
@@ -122,6 +124,7 @@ pub(crate) fn draw(
         diagnostics,
         git,
         action_line,
+        occurrences,
         breakpoints,
         stop_line,
         title,
@@ -140,6 +143,7 @@ pub(crate) fn draw(
         diagnostics,
         git,
         action_line,
+        occurrences,
         breakpoints,
         stop_line,
         brackets: cursor
@@ -227,6 +231,7 @@ struct Overlays<'a> {
     diagnostics: &'a [Diagnostic],
     git: &'a crate::git::Lines,
     action_line: Option<usize>,
+    occurrences: &'a [(Position, Position)],
     breakpoints: &'a [crate::breakpoints::Shown],
     stop_line: Option<usize>,
     /// The bracket next to the cursor and its match, drawn in a style of their own.
@@ -322,6 +327,15 @@ fn draw_rulers(frame: &mut Frame, theme: &Theme, view: &ViewState, text: Rect) {
                 cell.set_symbol(RULER).set_style(style);
             }
         }
+    }
+}
+
+/// How a place the thing at the cursor is used is drawn: the theme's `editor.occurrence`,
+/// else underlined.
+fn occurrence_style(theme: &Theme) -> Style {
+    match theme.contains("editor.occurrence") {
+        true => theme.style("editor.occurrence"),
+        false => Style::new().add_modifier(Modifier::UNDERLINED),
     }
 }
 
@@ -527,6 +541,14 @@ impl LineDrawer<'_> {
             .overlays
             .find
             .map_or(&[][..], |find| find.matches_on_line(line));
+        let used_style = occurrence_style(theme);
+        let used: Vec<Range<usize>> = self
+            .overlays
+            .occurrences
+            .iter()
+            .filter(|(start, end)| start.line == line && end.line == line)
+            .map(|(start, end)| start.column..end.column)
+            .collect();
         let marks = Whitespace::new(self.view.display().whitespace, content, &cells);
         let mark_style = dim_style(theme, "editor.whitespace");
         cells
@@ -545,6 +567,8 @@ impl LineDrawer<'_> {
                     base.patch(selection_style)
                 } else if is_match {
                     base.patch(match_style)
+                } else if used.iter().any(|range| range.contains(&cell.grapheme)) {
+                    base.patch(used_style)
                 } else {
                     base
                 };
