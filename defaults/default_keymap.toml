@@ -924,6 +924,27 @@ keys = "ctrl+shift+space"
 context = "editor"
 action = "show_signature_help"
 
+# The encoding and the line endings of the file (also in the File menu): ctrl+k f, then a letter
+[[binding]]
+keys = "ctrl+k f r"
+context = "editor"
+action = "reopen_with_encoding"
+
+[[binding]]
+keys = "ctrl+k f s"
+context = "editor"
+action = "save_with_encoding"
+
+[[binding]]
+keys = "ctrl+k f l"
+context = "editor"
+action = "convert_to_lf"
+
+[[binding]]
+keys = "ctrl+k f c"
+context = "editor"
+action = "convert_to_crlf"
+
 # To the bracket that matches the one next to the cursor, and back again
 [[binding]]
 keys = "ctrl+shift+\\"

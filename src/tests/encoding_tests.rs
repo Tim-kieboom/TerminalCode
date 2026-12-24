@@ -221,3 +221,36 @@ fn the_palette_lists_the_commands() {
         assert!(titles.contains(&wanted), "{wanted}");
     }
 }
+
+/// `ctrl+k f`, then `letter`.
+fn format_chord(app: &mut App, letter: char) {
+    app.handle_input(InputEvent::Key(KeyEvent::new(
+        KeyCode::Char('k'),
+        KeyModifiers::CONTROL,
+    )));
+    press(app, KeyCode::Char('f'));
+    press(app, KeyCode::Char(letter));
+}
+
+#[test]
+fn ctrl_k_f_then_l_or_c_converts_the_line_endings() {
+    let mut rig = rig();
+    open(&mut rig, "plain.txt");
+
+    format_chord(&mut rig.app, 'l');
+    assert_eq!(text(&rig.app), "plain\ntext\n");
+    format_chord(&mut rig.app, 'c');
+    assert_eq!(text(&rig.app), "plain\r\ntext\r\n");
+}
+
+#[test]
+fn ctrl_k_f_then_r_or_s_opens_the_list_of_encodings() {
+    for letter in ['r', 's'] {
+        let mut rig = rig();
+        open(&mut rig, "plain.txt");
+
+        format_chord(&mut rig.app, letter);
+
+        assert!(picker_is_open(&rig.app), "after ctrl+k f {letter}");
+    }
+}

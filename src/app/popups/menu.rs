@@ -360,6 +360,16 @@ impl App {
                     Entry::Separator,
                     item("Save", Action::Save),
                     item("Save All", Action::SaveAll),
+                    Entry::Separator,
+                    item("Reopen with Encoding", Action::ReopenWithEncoding),
+                    item("Save with Encoding", Action::SaveWithEncoding),
+                    group(
+                        "Line Endings",
+                        vec![
+                            item("Convert to LF", Action::ConvertToLf),
+                            item("Convert to CRLF", Action::ConvertToCrlf),
+                        ],
+                    ),
                 ],
             ),
             group(
